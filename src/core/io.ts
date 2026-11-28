@@ -45,6 +45,7 @@ export function fromAnalysisJSON(input: unknown): Analysis {
       teamId: project.teamId ? String(project.teamId) : undefined,
       video: {
         url: video.url ? String(video.url) : undefined,
+        youtubeId: typeof video.youtubeId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(video.youtubeId) ? video.youtubeId : undefined,
         fps: typeof video.fps === 'number' ? video.fps : 30,
         width: num(video.width, 'video.width'),
         height: num(video.height, 'video.height'),

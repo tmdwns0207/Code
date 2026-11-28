@@ -4,6 +4,7 @@ import { startAnalysis, useAnalysisJob } from '../analysisManager';
 import { DEMO_ID } from '../core/demo';
 import { fmtTime, uid } from '../core/format';
 import { AnalysisFormatError, emptyAnalysis, fromAnalysisJSON } from '../core/io';
+import { parseYouTubeId, parseYouTubeStart, YT_DEFAULT_TITLE, youTubeThumb } from '../core/youtube';
 import { visibleMembers } from '../core/members';
 import { deleteProject, listProjects, putProject, putVideo } from '../core/storage';
 import type { ProjectRecord } from '../core/types';
@@ -56,6 +57,7 @@ export function Home() {
   const [teamErr, setTeamErr] = useState<string | null>(null);
   const [share, setShare] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
+  const [ytLink, setYtLink] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [storage, setStorage] = useState<{ used: number; quota: number; persisted: boolean } | null>(null);
   const [cfgVersion, setCfgVersion] = useState(0);
@@ -128,6 +130,42 @@ export function Home() {
     }
   }
 
+  /** 유튜브 링크로 열기: 영상은 받지 않고 유튜브 플레이어로 재생 (사람 찾기 없음) */
+  async function openYouTube() {
+    const vid = parseYouTubeId(ytLink);
+    if (!vid) {
+      setError('유튜브 영상 링크를 알아볼 수 없어요. 유튜브에서 공유 → 링크 복사한 주소를 붙여넣어 주세요.');
+      return;
+    }
+    setError(null);
+    const start = parseYouTubeStart(ytLink);
+    // 같은 영상을 이미 열었으면 그 프로젝트로 (이름·파트·이어보기 유지)
+    const same = (await listProjects()).find((p) => p.analysis.project.video.youtubeId === vid);
+    if (same) {
+      setYtLink('');
+      go(routes.play(same.id));
+      return;
+    }
+    const id = uid('p');
+    const analysis = emptyAnalysis(id, YT_DEFAULT_TITLE, 1280, 720, 0);
+    analysis.project.video = { ...analysis.project.video, youtubeId: vid, url: `https://www.youtube.com/watch?v=${vid}` };
+    const rec: ProjectRecord = {
+      id,
+      analysis,
+      isDemo: false,
+      hasVideo: false,
+      dismissedSwaps: [],
+      analyzed: false,
+      updatedAt: Date.now(),
+      lastOpenedAt: Date.now(),
+      thumb: youTubeThumb(vid),
+      playback: start > 0 ? { t: start, rate: 1, mirror: true, selected: null, loop: null, loopOn: false } : undefined,
+    };
+    await putProject(rec);
+    setYtLink('');
+    go(routes.play(id));
+  }
+
   async function openTeam(pid: string) {
     const c = teamConfig();
     if (!c) return;
@@ -168,6 +206,27 @@ export function Home() {
         <p className="muted small">
           열면 바로 연습할 수 있고, 멤버 찾기는 {tc ? '팀 서버에서' : '이 기기에서'} 뒤에서 자동으로 진행돼요. 본인이 가진 영상만 올려주세요.
         </p>
+        <form
+          className="yt-link"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void openYouTube();
+          }}
+        >
+          <input
+            className="input"
+            type="url"
+            inputMode="url"
+            placeholder="또는 유튜브 링크 붙여넣기"
+            aria-label="유튜브 링크"
+            value={ytLink}
+            onChange={(e) => setYtLink(e.target.value)}
+          />
+          <button className="btn" type="submit" disabled={!ytLink.trim() || !!busy}>
+            열기
+          </button>
+        </form>
+        <p className="muted small">유튜브 링크는 거울·속도·반복·파트로 연습할 수 있어요. 화면 속 멤버 찾기·확대·동선은 영상 파일로 열어야 해요.</p>
         {error && <p className="error">{error}</p>}
       </section>
 
@@ -309,7 +368,7 @@ function ProjectItem({ p, canShare, onChanged }: { p: ProjectRecord; canShare: b
   return (
     <li className="card project-item">
       <button className="thumb-sm" onClick={() => go(routes.play(p.id))} aria-label={`${p.analysis.project.title} 연습`}>
-        {p.thumb ? <img src={p.thumb} alt="" /> : <span aria-hidden="true">▶</span>}
+        {p.thumb ? <img src={p.thumb} alt="" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} /> : <span aria-hidden="true">▶</span>}
       </button>
       <div className="grow">
         <div className="project-title">{p.analysis.project.title}</div>
@@ -319,6 +378,7 @@ function ProjectItem({ p, canShare, onChanged }: { p: ProjectRecord; canShare: b
           {resumeAt > 1 ? ` · ${fmtTime(resumeAt)}까지 봄` : ''}
           {p.remote ? ' · 팀' : ''}
           {p.remote && !p.hasVideo ? ' (서버 영상)' : ''}
+          {p.analysis.project.video.youtubeId ? ' · 유튜브' : ''}
         </div>
         {job?.status === 'running' && <div className="small lime-text">멤버 찾는 중 {Math.round(job.ratio * 100)}%</div>}
         {work && <div className="small lime-text">{work}</div>}
@@ -411,12 +471,24 @@ function JsonImport() {
   const [err, setErr] = useState<string | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
   async function create() {
-    if (!video || !json) return;
+    if (!json) return;
     setErr(null);
     try {
-      const meta = await readVideoMeta(video);
       const id = uid('p');
       const parsed = fromAnalysisJSON(JSON.parse(await json.text()));
+      const yid = parsed.project.video.youtubeId;
+      if (yid && !video) {
+        // 유튜브 링크로 만든 분석: 영상 파일 없이 유튜브로 재생
+        const analysis = { ...parsed, project: { ...parsed.project, id } };
+        await putProject({ id, analysis, isDemo: false, hasVideo: false, dismissedSwaps: [], analyzed: true, updatedAt: Date.now(), thumb: youTubeThumb(yid) });
+        go(routes.setup(id));
+        return;
+      }
+      if (!video) {
+        setErr('이 분석 파일에는 유튜브 링크가 없어요. 같은 영상 파일도 골라주세요.');
+        return;
+      }
+      const meta = await readVideoMeta(video);
       if (Math.abs(parsed.project.video.duration - meta.duration) > 2)
         setWarn(`분석 JSON의 영상 길이(${fmtTime(parsed.project.video.duration)})와 실제 영상 길이(${fmtTime(meta.duration)})가 달라요. 다른 영상의 분석 결과일 수 있어요.`);
       const analysis = { ...parsed, project: { ...parsed.project, id, video: { ...parsed.project.video, duration: meta.duration } } };
@@ -431,7 +503,7 @@ function JsonImport() {
   }
   return (
     <div className="stack">
-      <p className="muted small">다른 기기에서 내보낸 분석 파일(.mirrorstep.json)과 같은 영상을 함께 고르세요.</p>
+      <p className="muted small">다른 기기에서 내보낸 분석 파일(.mirrorstep.json)과 같은 영상을 함께 고르세요. 유튜브 링크로 만든 분석 파일은 영상 없이 분석 JSON만 고르면 돼요.</p>
       <label className="file-row">
         <span className="file-label">영상 파일</span>
         <input type="file" accept="video/*" onChange={(e) => setVideo(e.target.files?.[0] ?? null)} />
@@ -442,7 +514,7 @@ function JsonImport() {
       </label>
       {err && <p className="error">{err}</p>}
       {warn && <p className="warn">{warn}</p>}
-      <button className="btn" disabled={!video || !json} onClick={() => void create()}>
+      <button className="btn" disabled={!json} onClick={() => void create()}>
         만들기
       </button>
     </div>

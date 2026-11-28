@@ -85,7 +85,9 @@ export class PlayerEngine {
     };
     clock.setRate(settings.rate);
     // 끝까지 본 영상은 처음부터
-    const startAt = resume && resume.t > 0 && resume.t < analysis.project.video.duration - 1 ? resume.t : 0;
+    // (유튜브 링크를 처음 열면 길이를 아직 모르므로 링크의 시작 시간을 그대로 쓴다)
+    const d = analysis.project.video.duration;
+    const startAt = resume && resume.t > 0 && (d <= 0 || resume.t < d - 1) ? resume.t : 0;
     if (startAt > 0) clock.seek(startAt);
     this.snap = { settings, time: startAt, playing: false, toast: null, countIn: null };
   }

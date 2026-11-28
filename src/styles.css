@@ -1478,3 +1478,55 @@ input[type='range'] {
   background: var(--lime);
   color: var(--lime-ink);
 }
+
+/* 유튜브 플레이어 (영상 파일 대신 링크로 연 경우) */
+.yt-wrap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+}
+.yt-slot {
+  position: absolute;
+  inset: 0;
+  transition: transform 0.2s ease;
+}
+.yt-slot.mirror {
+  transform: scaleX(-1);
+}
+.yt-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+/* 무대 누르기(재생·2초 이동·거울)를 받기 위한 투명 덮개 */
+.yt-shield {
+  position: absolute;
+  inset: 0;
+}
+.yt-error {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  background: rgba(13, 14, 17, 0.92);
+  z-index: 3;
+}
+.yt-error p {
+  margin: 0;
+  max-width: 420px;
+}
+.yt-link {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.yt-link .input {
+  flex: 1;
+  min-width: 0;
+}

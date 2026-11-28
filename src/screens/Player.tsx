@@ -17,6 +17,8 @@ import { makeStageMapper } from '../core/stage';
 import { footPoint, TrackResolver } from '../core/tracks';
 import type { Member, ProjectRecord } from '../core/types';
 import { DemoClock, VideoClock } from '../player/clock';
+import { YouTubeClock } from '../player/youtubeClock';
+import { YT_DEFAULT_TITLE, youTubeErrorText, youTubeWatchUrl } from '../core/youtube';
 import { PlayerEngine, RATES } from '../player/engine';
 import { Camera, cropView, drawBoxes, drawFrame, drawMinimap, fitCanvas, fitContain, type MiniPoint, type Overlay } from '../player/render';
 
@@ -59,10 +61,13 @@ export function PlayerScreen({
   const [engine, setEngine] = useState<PlayerEngine | null>(null);
   const [videoReady, setVideoReady] = useState(false);
   const duration = record.analysis.project.video.duration;
+  const youtubeId = record.analysis.project.video.youtubeId;
 
   useEffect(() => {
     let e: PlayerEngine | null = null;
-    if (record.isDemo) {
+    if (youtubeId) {
+      e = new PlayerEngine(new YouTubeClock(youtubeId, duration), record.analysis, record.myTrackId, { metronome: false }, record.playback);
+    } else if (record.isDemo) {
       e = new PlayerEngine(new DemoClock(duration), record.analysis, record.myTrackId, { metronome: true }, record.playback);
     } else if (videoUrl && videoRef.current && videoReady) {
       e = new PlayerEngine(new VideoClock(videoRef.current), record.analysis, record.myTrackId, { metronome: false }, record.playback);
@@ -70,7 +75,9 @@ export function PlayerScreen({
     setEngine(e);
     return () => e?.dispose();
     // 엔진은 영상이 바뀔 때만 새로 만든다. 분석 데이터 변경은 아래 effect에서 전달
-  }, [record.isDemo, videoUrl, videoReady, duration]);
+    // 유튜브는 길이를 플레이어가 알려줘서 바뀌므로 길이로 다시 만들지 않는다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [record.isDemo, videoUrl, videoReady, youtubeId, youtubeId ? 0 : duration]);
 
   useEffect(() => {
     engine?.setAnalysis(record.analysis, record.myTrackId);
@@ -96,7 +103,7 @@ export function PlayerScreen({
   }, [videoReady, record.thumb, update]);
 
   // 팀 프로젝트는 영상 주소를 받는 동안 잠시 기다린다
-  const needsVideo = !record.isDemo && !videoUrl && (!record.remote || record.hasVideo || !!videoError);
+  const needsVideo = !record.isDemo && !youtubeId && !videoUrl && (!record.remote || record.hasVideo || !!videoError);
 
   return (
     <>
@@ -137,7 +144,8 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
   const a = record.analysis;
   const W = a.project.video.width;
   const H = a.project.video.height;
-  const duration = engine.clock.duration || a.project.video.duration;
+  const duration = engine.clock.duration || a.project.video.duration || 1;
+  const yt = engine.clock instanceof YouTubeClock ? engine.clock : null;
   const wide = useMedia('(min-width: 900px) and (orientation: landscape)');
 
   const members = useMemo(() => visibleMembers(a), [a]);
@@ -386,6 +394,52 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
     return () => window.clearTimeout(h);
   }, [toastAt]);
   const fs = useFullscreen(showToast);
+
+  // 유튜브 플레이어 상태 (길이·제목 저장, 오류, 직접 눌러야 하는 기기)
+  const [ytTap, setYtTap] = useState(false);
+  const [ytErr, setYtErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!yt) return;
+    return yt.onEvent((ev) => {
+      if (ev.type === 'ready') {
+        setYtErr(null);
+        update((r) => {
+          const pj = r.analysis.project;
+          const needDur = ev.duration > 0 && Math.abs(pj.video.duration - ev.duration) > 0.5;
+          const needTitle = !!ev.title && pj.title === YT_DEFAULT_TITLE;
+          if (!needDur && !needTitle) return r;
+          return {
+            ...r,
+            analysis: {
+              ...r.analysis,
+              project: { ...pj, title: needTitle ? ev.title! : pj.title, video: { ...pj.video, duration: needDur ? ev.duration : pj.video.duration } },
+            },
+          };
+        });
+      } else if (ev.type === 'error') setYtErr(youTubeErrorText(ev.code));
+      else if (ev.type === 'timeout')
+        setYtErr('유튜브 플레이어를 불러오지 못했어요. 인터넷 연결을 확인해주세요. 이 화면에서 유튜브가 막혀 있다면 Windows 앱이나 브라우저 주소로 열어주세요.');
+      else if (ev.type === 'needTap') {
+        setYtTap(true);
+        showToast('유튜브 화면의 ▶를 한 번 눌러주세요. 그다음부터는 아래 버튼으로 조작돼요');
+      } else if (ev.type === 'playing') setYtTap(false);
+    });
+  }, [yt, update, showToast]);
+  const stageView = yt ? (
+    <>
+      <YouTubeStage clock={yt} mirror={s.mirror} passThrough={ytTap} />
+      {ytErr && (
+        <div className="yt-error" role="alert">
+          <p>{ytErr}</p>
+          <a className="btn small" href={youTubeWatchUrl(yt.videoId)} target="_blank" rel="noreferrer">
+            유튜브에서 열기
+          </a>
+        </div>
+      )}
+    </>
+  ) : (
+    <canvas ref={stageRef} className="stage-canvas" />
+  );
   const fsToggleRef = useRef(fs.toggle);
   fsToggleRef.current = fs.toggle;
   const fsBtn = (
@@ -522,7 +576,7 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
         <JobBanner projectId={record.id} />
         <div className="wide-body">
           <section className="panel stage-panel" {...stageGestures}>
-            <canvas ref={stageRef} className="stage-canvas" />
+            {stageView}
             {countInEl}
             {rippleEl}
             <div className="badge dark tl">전체 무대 · {s.rate}x</div>
@@ -548,7 +602,11 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
                   <div className="close-caption small">{closeCaption}</div>
                 </>
               ) : (
-                <div className="center-msg small muted">화면 속 사람 위치가 없어 클로즈업을 쓸 수 없어요. 멤버·파트 화면에서 "사람 찾기"를 해보세요.</div>
+                <div className="center-msg small muted">
+                  {yt
+                    ? '유튜브 영상은 화면 속 사람을 찾을 수 없어 클로즈업·동선을 쓸 수 없어요. 가진 영상 파일로 열면 모두 쓸 수 있어요.'
+                    : '화면 속 사람 위치가 없어 클로즈업을 쓸 수 없어요. 멤버·파트 화면에서 "사람 찾기"를 해보세요.'}
+                </div>
               )}
             </section>
             <section className="panel mini-panel">
@@ -644,7 +702,7 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
       <JobBanner projectId={record.id} />
 
       <section className="phone-stage" {...stageGestures}>
-        <canvas ref={stageRef} className="stage-canvas" />
+        {stageView}
         {countInEl}
         {rippleEl}
         <div className="stage-badges">
@@ -821,6 +879,18 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
         <p className="muted tiny center-text">화면을 한 번 누르면 재생·정지, 양옆을 두 번 누르면 2초 이동, 가운데를 두 번 누르면 거울</p>
       </div>
       {toastEl}
+    </div>
+  );
+}
+
+/** 유튜브 플레이어 자리. 거울은 화면을 뒤집어 보여주고, 투명 덮개로 무대 누르기 동작을 받는다 */
+function YouTubeStage({ clock, mirror, passThrough }: { clock: YouTubeClock; mirror: boolean; passThrough: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => (ref.current ? clock.mount(ref.current) : undefined), [clock]);
+  return (
+    <div className="yt-wrap">
+      <div ref={ref} className={`yt-slot${mirror ? ' mirror' : ''}`} />
+      {!passThrough && <div className="yt-shield" aria-hidden="true" />}
     </div>
   );
 }

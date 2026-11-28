@@ -61,6 +61,16 @@ app.whenReady().then(() => {
     if (!file.startsWith(DIST)) return new Response('Not found', { status: 404 });
     return net.fetch(pathToFileURL(file).toString());
   });
+  // 유튜브 링크 재생: app:// 화면에서는 브라우저가 Referer를 보내지 않아 유튜브가 재생을 거부(오류 153)하므로
+  // 유튜브 플레이어 요청에만 이 앱을 나타내는 주소를 Referer로 붙인다.
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ['https://www.youtube.com/*', 'https://www.youtube-nocookie.com/*'] },
+    (details, cb) => {
+      const h = details.requestHeaders;
+      if (!h.Referer && !h.referer) h.Referer = 'https://mirrorstep.app/';
+      cb({ requestHeaders: h });
+    },
+  );
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(ALLOWED_PERMISSIONS.has(permission)));
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
   // 거울 앞에서 연습하는 동안 화면이 꺼지지 않게 (앱이 열려 있는 동안)

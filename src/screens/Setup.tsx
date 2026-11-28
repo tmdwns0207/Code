@@ -213,6 +213,11 @@ export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecor
       )}
 
       {!record.isDemo && record.hasVideo && <AutoDetect record={record} />}
+      {a.project.video.youtubeId && (
+        <p className="card muted small">
+          유튜브 링크로 연 영상은 화면 속 사람을 자동으로 찾을 수 없어요. 아래 <b>+ 멤버 직접 추가</b>로 멤버를 넣고, 파트 타임라인에서 구간마다 누구 파트인지 정해주세요. BPM을 넣으면 8카운트도 쓸 수 있어요.
+        </p>
+      )}
 
       <div className="row gap wrap check-row">
         {hasTracks && (

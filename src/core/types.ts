@@ -3,6 +3,8 @@
 
 export interface VideoMeta {
   url?: string;
+  /** (확장) 유튜브 링크로 연 영상의 ID — 영상 파일 없이 유튜브 플레이어로 재생 */
+  youtubeId?: string;
   fps: number;
   width: number;
   height: number;

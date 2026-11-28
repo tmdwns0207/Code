@@ -1452,3 +1452,23 @@ input[type='range'] {
     display: none;
   }
 }
+.title-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+  font-size: 16px;
+  padding: 6px 8px;
+}
+.title-input:hover {
+  border-color: var(--line);
+}
+.title-input:focus {
+  outline: none;
+  border-color: var(--lime);
+  background: #0b0c0e;
+}

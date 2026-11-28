@@ -184,7 +184,15 @@ export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecor
         <button className="icon-btn" onClick={() => go(routes.home)} aria-label="처음으로">
           <IconBack />
         </button>
-        <div className="muted small ellipsis">{a.project.title}</div>
+        <input
+          id="project-title"
+          className="title-input"
+          aria-label="프로젝트 이름"
+          value={a.project.title}
+          maxLength={60}
+          onChange={(e) => setA((x) => ({ ...x, project: { ...x.project, title: e.target.value } }))}
+          onBlur={(e) => !e.target.value.trim() && setA((x) => ({ ...x, project: { ...x.project, title: '제목 없음' } }))}
+        />
       </div>
 
       <div className="eyebrow">{record.analyzed ? '분석 완료 · 2/3 단계' : '영상만 · 2/3 단계'}</div>

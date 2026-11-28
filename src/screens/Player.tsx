@@ -441,7 +441,8 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
     />
   );
 
-  const subtitle = `${record.analyzed ? `${members.length}인 · ` : ''}${fmtTime(duration)} · ${record.analyzed ? '분석 완료' : '영상만'}`;
+  // 짧게 잡힌 ID(합치기 전)는 인원 수에 넣지 않는다
+  const subtitle = `${record.analyzed ? `${visibleMembers(a, false).length}인 · ` : ''}${fmtTime(duration)} · ${record.analyzed ? '분석 완료' : '영상만'}`;
   const back = () => go(routes.home);
   const toSetup = () => go(routes.setup(record.id));
 

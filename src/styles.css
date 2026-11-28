@@ -1094,3 +1094,44 @@ select.input {
   color: #1a0505;
 }
 .icon-spacer { width: 44px; flex: none; }
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.add-member {
+  border-style: dashed;
+}
+.danger-text {
+  color: #ff7b7b;
+}
+.detect-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 14px;
+  border: 1px solid rgba(200, 255, 77, 0.3);
+}
+.progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.progress {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.progress > div {
+  height: 100%;
+  background: var(--lime);
+  transition: width 0.2s;
+}
+.detect-card > .row > .grow {
+  flex-basis: 100%;
+}
+.detect-card select.input {
+  min-width: 120px;
+}

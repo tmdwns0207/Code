@@ -84,6 +84,7 @@ export function fromAnalysisJSON(input: unknown): Analysis {
     loops: Array.isArray(root.loops) ? (root.loops as Analysis['loops']) : [],
     idFixes: Array.isArray(root.idFixes) ? (root.idFixes as Analysis['idFixes']) : [],
     merges: Array.isArray(root.merges) ? (root.merges as Analysis['merges']) : [],
+    expectedMembers: typeof root.expectedMembers === 'number' ? root.expectedMembers : undefined,
   };
   return ensureMembers(a);
 }
@@ -101,6 +102,7 @@ export function toAnalysisJSON(a: Analysis): Record<string, unknown> {
     loops: a.loops,
     idFixes: a.idFixes,
     merges: a.merges,
+    expectedMembers: a.expectedMembers,
   };
 }
 

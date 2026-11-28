@@ -51,6 +51,6 @@ function ProjectRoute({ id, screen }: { id: string; screen: 'setup' | 'play' }) 
     );
   if (p.state.status === 'error') return <div className="center-msg">저장소를 열 수 없어요: {p.state.message}</div>;
   const record = p.state.record;
-  if (screen === 'setup') return <SetupScreen record={record} update={p.update} />;
+  if (screen === 'setup') return <SetupScreen record={record} update={p.update} videoUrl={p.videoUrl} />;
   return <PlayerScreen record={record} update={p.update} videoUrl={p.videoUrl} attachVideo={p.attachVideo} />;
 }

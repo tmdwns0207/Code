@@ -185,3 +185,13 @@ describe('io', () => {
     expect(a.merges).toEqual([]);
   });
 });
+
+describe('멤버 수 지정', () => {
+  it('멤버 수를 넘는 ID는 합칠 후보가 된다', () => {
+    const a = createDemoAnalysis();
+    // 6번(짧은 ID)을 서연에 합친 뒤 멤버 수를 4로 주면, 가장 덜 보인 ID가 후보
+    const m = { ...a, merges: [{ from: 6, into: 5 }], expectedMembers: 4 };
+    expect(shortTrackIds(m)).toHaveLength(1);
+    expect(shortTrackIds({ ...m, expectedMembers: 5 })).toEqual([]);
+  });
+});

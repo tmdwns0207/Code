@@ -83,6 +83,8 @@ export interface Analysis {
   loops: Loop[];
   idFixes: IdFix[];
   merges: Merge[];
+  /** (확장) 사용자가 알려준 멤버 수. 이보다 많이 잡힌 ID는 합칠 후보로 보여준다 */
+  expectedMembers?: number;
 }
 
 /** 기기에 저장하는 프로젝트 레코드 (IndexedDB) */

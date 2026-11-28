@@ -5,7 +5,7 @@ import { Timeline } from '../components/Timeline';
 import { countAt, eightCountDuration, nearestBeatIndex } from '../core/beats';
 import { fmtTime } from '../core/format';
 import { toAnalysisJSON } from '../core/io';
-import { memberName, visibleMembers } from '../core/members';
+import { hasTrackData, memberName, visibleMembers } from '../core/members';
 import { leadIds, nextPart, partAt, partShort, TYPE_LABEL } from '../core/parts';
 import { makeStageMapper } from '../core/stage';
 import { footPoint, TrackResolver } from '../core/tracks';
@@ -114,7 +114,9 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
   const byId = useMemo(() => new Map(a.members.map((m) => [m.trackId, m])), [a.members]);
   const resolver = useMemo(() => new TrackResolver(a), [a]);
   const mapper = useMemo(() => makeStageMapper(a.stage, W, H), [a.stage, W, H]);
-  const hasTracks = members.length > 0;
+  const hasMembers = members.length > 0;
+  /** 화면 속 사람 위치(분석 결과)가 있는지 — 없으면 박스·클로즈업·동선은 못 씀 */
+  const hasTracks = useMemo(() => hasTrackData(a), [a]);
 
   // 가로(거울 앞 모드)에서는 클로즈업 대상이 필요하므로 "전체"면 내 멤버 → 첫 멤버
   const followId = s.selected ?? (wide ? (record.myTrackId ?? members[0]?.trackId ?? null) : null);
@@ -422,7 +424,7 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
                   <div className="close-caption small">{closeCaption}</div>
                 </>
               ) : (
-                <div className="center-msg small muted">분석 데이터가 없어 멤버 클로즈업을 쓸 수 없어요.</div>
+                <div className="center-msg small muted">화면 속 사람 위치가 없어 클로즈업을 쓸 수 없어요. 멤버·파트 화면에서 "사람 찾기"를 해보세요.</div>
               )}
             </section>
             <section className="panel mini-panel">
@@ -539,7 +541,7 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
           </section>
         )}
 
-        {hasTracks && (
+        {hasMembers && (
           <>
             <div className="label">누구를 볼까요?</div>
             <div className="chips" role="radiogroup" aria-label="볼 멤버">

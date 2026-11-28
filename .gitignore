@@ -5,3 +5,4 @@ dev-dist
 .DS_Store
 release
 dist-single
+public/mediapipe

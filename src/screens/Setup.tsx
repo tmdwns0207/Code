@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { go, routes } from '../App';
 import { IconBack, IconSwap, IconTrash } from '../components/Icons';
+import { AutoDetect } from '../components/AutoDetect';
 import { PartBar } from '../components/PartBar';
+import { makeThumbs, type ThumbRequest } from '../detect/thumbs';
 import { makeBeatGrid } from '../core/beats';
 import { fmtTime, josa, parseTime } from '../core/format';
-import { memberCoverage, memberName, memberSide, PALETTE, shortTrackIds, suggestMergeTarget, visibleMembers } from '../core/members';
+import { hasTrackData, memberCoverage, memberName, memberSide, nextFreeColor, nextManualId, PALETTE, shortTrackIds, suggestMergeTarget, visibleMembers } from '../core/members';
 import { deletePart, moveBoundary, partColor, partTitle, splitPart, TYPE_LABEL, updatePart } from '../core/parts';
 import { suggestSwaps } from '../core/swaps';
 import { TrackResolver } from '../core/tracks';
@@ -13,7 +15,7 @@ import { Camera, cropView, drawFrame, fitCanvas } from '../player/render';
 
 type Update = (fn: (r: ProjectRecord) => ProjectRecord) => void;
 
-function MemberThumb({ a, id, color, isDemo, dashed }: { a: Analysis; id: number; color: string; isDemo: boolean; dashed?: boolean }) {
+function MemberThumb({ a, id, color, isDemo, dashed, src }: { a: Analysis; id: number; color: string; isDemo: boolean; dashed?: boolean; src?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current;
@@ -32,6 +34,7 @@ function MemberThumb({ a, id, color, isDemo, dashed }: { a: Analysis; id: number
   return (
     <div className={`thumb${dashed ? ' dashed' : ''}`} style={{ borderColor: dashed ? undefined : color }}>
       {isDemo && <canvas ref={ref} />}
+      {!isDemo && src && <img src={src} alt="" />}
     </div>
   );
 }
@@ -58,7 +61,7 @@ function TimeInput({ value, onCommit, label }: { value: number; onCommit: (t: nu
   );
 }
 
-export function SetupScreen({ record, update }: { record: ProjectRecord; update: Update }) {
+export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecord; update: Update; videoUrl: string | null }) {
   const a = record.analysis;
   const dur = a.project.video.duration;
   const members = visibleMembers(a, false);
@@ -73,6 +76,31 @@ export function SetupScreen({ record, update }: { record: ProjectRecord; update:
   const [bpmText, setBpmText] = useState(a.beats ? String(a.beats.bpm) : '');
   const [firstText, setFirstText] = useState(a.beats ? String(a.beats.countOneAt) : '0');
   const hidden = a.members.filter((m) => m.hidden);
+  const thumbs = useVideoThumbs(record.isDemo ? null : videoUrl, a);
+  const [confirmDel, setConfirmDel] = useState<number | null>(null);
+
+  function addMember() {
+    setA((x) => ({ ...x, members: [...x.members, { trackId: nextManualId(x), name: '', color: nextFreeColor(x) }] }));
+  }
+
+  function deleteMember(id: number) {
+    if (confirmDel !== id) {
+      setConfirmDel(id);
+      return;
+    }
+    setConfirmDel(null);
+    setA((x) => ({
+      ...x,
+      members: x.members.filter((m) => m.trackId !== id),
+      // 이 멤버가 담당이던 파트는 전원 파트로 돌린다
+      parts: x.parts.map((p) => {
+        if (!p.trackIds.includes(id)) return p;
+        const rest = p.trackIds.filter((t) => t !== id);
+        return p.type === 'all' ? { ...p, trackIds: rest } : rest.length ? { ...p, trackIds: rest } : { ...p, type: 'all' as const, trackIds: rest };
+      }),
+    }));
+    if (record.myTrackId === id) update((r) => ({ ...r, myTrackId: undefined }));
+  }
 
   const setA = (fn: (a: Analysis) => Analysis) => update((r) => ({ ...r, analysis: fn(r.analysis) }));
   const setMember = (id: number, patch: Partial<Member>) =>
@@ -126,17 +154,23 @@ export function SetupScreen({ record, update }: { record: ProjectRecord; update:
       </div>
 
       <div className="eyebrow">{record.analyzed ? '분석 완료 · 2/3 단계' : '영상만 · 2/3 단계'}</div>
-      {record.analyzed ? (
+      {record.analyzed && hasTrackData(a) ? (
         <>
           <h1>누가 누구인지 알려주세요</h1>
-          <p className="muted lead">{members.length}명을 찾았어요. 이름을 붙이면 팀원 모두에게 같은 이름으로 보여요.</p>
+          <p className="muted lead">
+            {members.filter((m) => hasTrackData(a, m.trackId)).length}명을 찾았어요. 이름을 붙이면 팀원 모두에게 같은 이름으로 보여요.
+          </p>
         </>
       ) : (
         <>
-          <h1>파트와 박자를 정해주세요</h1>
-          <p className="muted lead">분석 데이터가 없어 멤버 박스·확대는 쓸 수 없어요. 거울모드·속도·A-B 반복은 바로 쓸 수 있고, 아래에서 파트와 박자를 직접 넣을 수 있어요.</p>
+          <h1>멤버와 파트를 정해주세요</h1>
+          <p className="muted lead">
+            영상에서 사람을 자동으로 찾거나, 멤버를 직접 추가하세요. 직접 추가한 멤버는 화면 박스·확대 없이 파트 지정과 "내 파트만 재생"에 쓰여요.
+          </p>
         </>
       )}
+
+      {!record.isDemo && videoUrl && <AutoDetect record={record} update={update} videoUrl={videoUrl} />}
 
       <div className="stack">
         {members.map((m) => {
@@ -145,11 +179,11 @@ export function SetupScreen({ record, update }: { record: ProjectRecord; update:
           return (
             <div className="card member-card" key={m.trackId}>
               <button className="thumb-btn" onClick={() => cycleColor(m)} title="색 바꾸기" aria-label={`${memberName(m)} 색 바꾸기`}>
-                <MemberThumb a={a} id={m.trackId} color={m.color} isDemo={record.isDemo} />
+                <MemberThumb a={a} id={m.trackId} color={m.color} isDemo={record.isDemo} src={thumbs[m.trackId]} />
               </button>
               <div className="grow">
                 <div className="muted small">
-                  ID {m.trackId} · {memberSide(a, m.trackId)} · 등장 {fmtTime(cov?.visible ?? 0)}
+                  {cov ? `ID ${m.trackId} · ${memberSide(a, m.trackId)} · 등장 ${fmtTime(cov.visible)}` : '직접 추가 · 화면 박스 없음'}
                 </div>
                 <input
                   className="input"
@@ -163,13 +197,23 @@ export function SetupScreen({ record, update }: { record: ProjectRecord; update:
                 <button className={`pill${mine ? ' lime' : ''}`} onClick={() => update((r) => ({ ...r, myTrackId: mine ? undefined : m.trackId }))}>
                   내 파트
                 </button>
-                <button className="link small" onClick={() => setMember(m.trackId, { hidden: true })}>
-                  멤버 아님
-                </button>
+                {cov ? (
+                  <button className="link small" onClick={() => setMember(m.trackId, { hidden: true })}>
+                    멤버 아님
+                  </button>
+                ) : (
+                  <button className={`link small${confirmDel === m.trackId ? ' danger-text' : ''}`} onClick={() => deleteMember(m.trackId)} onBlur={() => setConfirmDel(null)}>
+                    {confirmDel === m.trackId ? '정말 삭제' : '삭제'}
+                  </button>
+                )}
               </div>
             </div>
           );
         })}
+
+        <button className="btn ghost block add-member" onClick={addMember}>
+          + 멤버 직접 추가
+        </button>
 
         {shorts.map((id) => (
           <ShortCard
@@ -177,6 +221,7 @@ export function SetupScreen({ record, update }: { record: ProjectRecord; update:
             a={a}
             id={id}
             isDemo={record.isDemo}
+            src={thumbs[id]}
             members={members.filter((m) => m.trackId !== id)}
             onMerge={(into) => setA((x) => ({ ...x, merges: [...x.merges, { from: id, into }] }))}
             onHide={() => setMember(id, { hidden: true })}
@@ -392,6 +437,7 @@ function ShortCard({
   a,
   id,
   isDemo,
+  src,
   members,
   onMerge,
   onHide,
@@ -399,6 +445,7 @@ function ShortCard({
   a: Analysis;
   id: number;
   isDemo: boolean;
+  src?: string;
   members: Member[];
   onMerge: (into: number) => void;
   onHide: () => void;
@@ -408,12 +455,16 @@ function ShortCard({
   const [target, setTarget] = useState<string>(suggested ? String(suggested) : '');
   return (
     <div className="card short-card">
-      <MemberThumb a={a} id={id} color="#888" isDemo={isDemo} dashed />
+      <MemberThumb a={a} id={id} color="#888" isDemo={isDemo} dashed src={src} />
       <div className="grow">
         <div className="strong">
-          ID {id} · {fmtTime(cov?.first ?? 0)}~{fmtTime(cov?.last ?? 0)}에만 등장
+          {cov && cov.visible < (cov.last - cov.first) * 0.8
+            ? `ID ${id} · ${fmtTime(cov.first)}~${fmtTime(cov.last)} 사이 ${fmtTime(cov.visible)} 등장`
+            : `ID ${id} · ${fmtTime(cov?.first ?? 0)}~${fmtTime(cov?.last ?? 0)}에만 등장`}
         </div>
-        <div className="muted small">다른 멤버가 가려진 동안 새로 잡혔을 수 있어요</div>
+        <div className="muted small">
+          {a.expectedMembers ? `멤버 수(${a.expectedMembers}명)보다 많이 잡힌 ID예요. ` : ''}다른 멤버가 가려지거나 겹친 동안 새로 잡혔을 수 있어요
+        </div>
         <div className="row gap wrap short-actions">
           <select className="input small-select" value={target} onChange={(e) => setTarget(e.target.value)} aria-label="합칠 멤버">
             <option value="">합칠 멤버 선택</option>
@@ -434,4 +485,26 @@ function ShortCard({
       </button>
     </div>
   );
+}
+
+/** 실제 영상에서 멤버별 썸네일 만들기 (보인 시간의 15% 지점) */
+function useVideoThumbs(videoUrl: string | null, a: Analysis): Record<number, string> {
+  const [thumbs, setThumbs] = useState<Record<number, string>>({});
+  const tracks = a.tracks;
+  useEffect(() => {
+    if (!videoUrl) return;
+    const reqs: ThumbRequest[] = [];
+    for (const [k, s] of Object.entries(tracks.data)) {
+      if (s.length === 0) continue;
+      // 가장 크게(가깝게) 잡힌 샘플 근처를 고른다
+      const pick = s.reduce((best, r) => (r[4] * r[5] > best[4] * best[5] ? r : best), s[Math.floor(s.length * 0.15)]);
+      reqs.push({ id: Number(k), t: pick[0], box: { x: pick[1], y: pick[2], w: pick[3], h: pick[4], conf: pick[5] } });
+    }
+    const ctrl = new AbortController();
+    makeThumbs(videoUrl, reqs, ctrl.signal)
+      .then((t) => !ctrl.signal.aborted && setThumbs(t))
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [videoUrl, tracks]);
+  return thumbs;
 }

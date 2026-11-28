@@ -36,19 +36,38 @@ export function visibleMembers(a: Analysis, includeShort = true): Member[] {
   return a.members.filter((m) => !m.hidden && !merged.has(m.trackId) && !short.has(m.trackId));
 }
 
-/** 영상 일부에만 잠깐 잡힌 ID (가려진 동안 새로 잡힌 경우가 많다) */
+/**
+ * 합칠 후보 ID: 영상 일부에만 잠깐 잡힌 ID(가려진 동안 새로 잡힌 경우가 많다).
+ * 멤버 수를 알려줬다면, 오래 보인 순서로 그 수를 넘는 ID도 후보로 본다.
+ */
 export function shortTrackIds(a: Analysis): number[] {
   const dur = a.project.video.duration;
   const threshold = Math.max(8, dur * 0.1);
   const merged = new Set(a.merges.map((m) => m.from));
   const hidden = new Set(a.members.filter((m) => m.hidden).map((m) => m.trackId));
-  const out: number[] = [];
+  const ranked: { id: number; visible: number }[] = [];
   for (const id of trackIds(a)) {
     if (merged.has(id) || hidden.has(id)) continue;
     const c = coverageOf(a.tracks.data[String(id)], a.tracks.sampleRate);
-    if (c && c.visible < threshold) out.push(id);
+    if (c) ranked.push({ id, visible: c.visible });
   }
-  return out;
+  ranked.sort((x, y) => y.visible - x.visible);
+  const n = a.expectedMembers;
+  return ranked
+    .filter((r, i) => r.visible < threshold || (n !== undefined && n > 0 && i >= n))
+    .map((r) => r.id)
+    .sort((x, y) => x - y);
+}
+
+/** 직접 추가한 멤버의 ID (분석 ID와 겹치지 않게 100부터) */
+export function nextManualId(a: Analysis): number {
+  const ids = [...a.members.map((m) => m.trackId), ...trackIds(a)];
+  return Math.max(99, ...ids) + 1;
+}
+
+export function hasTrackData(a: Analysis, id?: number): boolean {
+  if (id === undefined) return Object.values(a.tracks.data).some((s) => s.length > 0);
+  return (a.tracks.data[String(id)]?.length ?? 0) > 0 || a.merges.some((m) => m.into === id);
 }
 
 export function memberCoverage(a: Analysis, id: number) {

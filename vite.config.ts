@@ -10,14 +10,16 @@ export default defineConfig(({ mode }) => {
   if (mode === 'single') {
     return {
       base: './',
+      define: { __SINGLE_FILE__: 'true' },
       plugins: [react(), viteSingleFile()],
       resolve: { alias: { 'virtual:pwa-register': fileURLToPath(new URL('./src/stubs/pwa-register.ts', import.meta.url)) } },
       build: { outDir: 'dist-single', emptyOutDir: true },
     };
   }
   return {
-    // 상대 경로: Electron에서 file:// 로 열 수 있도록
+    // 상대 경로: Electron에서도 같은 빌드를 쓰도록
     base: './',
+    define: { __SINGLE_FILE__: 'false' },
     plugins: [
       react(),
       VitePWA({
@@ -41,7 +43,18 @@ export default defineConfig(({ mode }) => {
             { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' },
           ],
         },
-        workbox: { globPatterns: ['**/*.{js,css,html,svg,png}'] },
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,svg,png}'],
+          globIgnores: ['mediapipe/**'],
+          // 사람 검출 모델·WASM(약 27MB)은 처음 쓸 때 받아 두고 이후 오프라인에서도 쓴다
+          runtimeCaching: [
+            {
+              urlPattern: ({ url }) => url.pathname.includes('/mediapipe/'),
+              handler: 'CacheFirst',
+              options: { cacheName: 'mediapipe', expiration: { maxEntries: 10 } },
+            },
+          ],
+        },
       }),
     ],
     server: { host: true },

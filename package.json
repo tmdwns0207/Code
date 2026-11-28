@@ -13,9 +13,14 @@
     "app": "npm run build && electron .",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "dist:mac": "npm run build && electron-builder --mac",
-    "dist:win:portable": "npm run build && electron-builder --win portable --x64 --publish never"
+    "dist:win:portable": "npm run build && electron-builder --win portable --x64 --publish never",
+    "prepare:models": "node scripts/prepare-models.mjs",
+    "predev": "npm run prepare:models",
+    "prebuild": "npm run prepare:models",
+    "prebuild:single": "npm run prepare:models"
   },
   "devDependencies": {
+    "@mediapipe/tasks-vision": "1.2.3",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",

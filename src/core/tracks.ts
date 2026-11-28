@@ -1,7 +1,12 @@
 import type { Analysis, Box, IdFix, Merge, TrackSample } from './types';
 
-/** 샘플 간격이 이보다 크면 그 사이는 "안 보임"으로 본다 */
+/** 샘플 간격이 이보다 크면 그 사이는 "안 보임"으로 본다 (10Hz 기준. 샘플이 성기면 maxGapFor로 늘린다) */
 const MAX_GAP = 0.35;
+
+/** 샘플 속도에 맞춘 허용 간격: 한 샘플을 놓쳐도 이어지게 */
+export function maxGapFor(sampleRate: number): number {
+  return Math.max(MAX_GAP, 2.2 / Math.max(1, sampleRate));
+}
 /** 끝 샘플을 이 시간까지는 유지 */
 const HOLD = 0.15;
 
@@ -24,7 +29,7 @@ function toBox(s: TrackSample): Box {
 }
 
 /** 초당 10회 샘플을 재생 시점에 선형 보간한다 */
-export function sampleAt(samples: TrackSample[] | undefined, t: number): Box | null {
+export function sampleAt(samples: TrackSample[] | undefined, t: number, maxGap = MAX_GAP): Box | null {
   if (!samples || samples.length === 0) return null;
   const i = lastIndexAtOrBefore(samples, t);
   if (i < 0) return samples[0][0] - t <= HOLD ? toBox(samples[0]) : null;
@@ -32,7 +37,7 @@ export function sampleAt(samples: TrackSample[] | undefined, t: number): Box | n
   if (i === samples.length - 1) return t - a[0] <= HOLD ? toBox(a) : null;
   const b = samples[i + 1];
   const gap = b[0] - a[0];
-  if (gap > MAX_GAP) {
+  if (gap > maxGap) {
     if (t - a[0] <= HOLD) return toBox(a);
     if (b[0] - t <= HOLD) return toBox(b);
     return null;
@@ -57,10 +62,11 @@ export interface Coverage {
 export function coverageOf(samples: TrackSample[] | undefined, sampleRate: number): Coverage | null {
   if (!samples || samples.length === 0) return null;
   const step = 1 / sampleRate;
+  const maxGap = maxGapFor(sampleRate);
   let visible = 0;
   for (let i = 1; i < samples.length; i++) {
     const d = samples[i][0] - samples[i - 1][0];
-    if (d <= MAX_GAP) visible += d;
+    if (d <= maxGap) visible += d;
   }
   visible += step;
   return { first: samples[0][0], last: samples[samples.length - 1][0], visible };
@@ -73,14 +79,16 @@ export function coverageOf(samples: TrackSample[] | undefined, sampleRate: numbe
 export class TrackResolver {
   private fixesDesc: IdFix[];
   private mergeMap: Map<number, number[]>;
+  private maxGap: number;
 
   constructor(private readonly analysis: Pick<Analysis, 'tracks' | 'idFixes' | 'merges'>) {
     this.fixesDesc = [...analysis.idFixes].sort((a, b) => b.at - a.at);
     this.mergeMap = buildMergeMap(analysis.merges);
+    this.maxGap = maxGapFor(analysis.tracks.sampleRate);
   }
 
   raw(trackId: number, t: number): Box | null {
-    return sampleAt(this.analysis.tracks.data[String(trackId)], t);
+    return sampleAt(this.analysis.tracks.data[String(trackId)], t, this.maxGap);
   }
 
   /** 합쳐진 짧은 ID까지 포함한 원본 박스 */

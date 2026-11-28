@@ -96,6 +96,7 @@ export function FramePeek({
       v.muted = true;
       v.playsInline = true;
       v.preload = 'auto';
+      if (/^https?:/.test(videoUrl)) v.crossOrigin = 'anonymous';
       v.src = videoUrl;
       videoRef.current = v;
     }

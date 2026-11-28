@@ -51,6 +51,25 @@ function ProjectRoute({ id, screen }: { id: string; screen: 'setup' | 'play' }) 
     );
   if (p.state.status === 'error') return <div className="center-msg">저장소를 열 수 없어요: {p.state.message}</div>;
   const record = p.state.record;
-  if (screen === 'setup') return <SetupScreen record={record} update={p.update} videoUrl={p.videoUrl} />;
-  return <PlayerScreen record={record} update={p.update} videoUrl={p.videoUrl} attachVideo={p.attachVideo} />;
+  const conflict = p.sync.conflict && (
+    <div className="conflict-bar" role="alert">
+      <span className="grow">다른 팀원이 먼저 이름·파트를 고쳤어요. 어느 쪽으로 맞출까요?</span>
+      <button className="btn small primary" onClick={() => void p.takeServer()}>
+        팀원 것 불러오기
+      </button>
+      <button className="btn small ghost" onClick={() => void p.keepMine()}>
+        내 것으로 덮어쓰기
+      </button>
+    </div>
+  );
+  return (
+    <>
+      {conflict}
+      {screen === 'setup' ? (
+        <SetupScreen record={record} update={p.update} videoUrl={p.videoUrl} />
+      ) : (
+        <PlayerScreen record={record} update={p.update} videoUrl={p.videoUrl} attachVideo={p.attachVideo} videoError={p.sync.videoError} />
+      )}
+    </>
+  );
 }

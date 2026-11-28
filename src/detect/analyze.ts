@@ -7,18 +7,19 @@
 // - 추적: 결과를 시간 순서대로 다시 맞춰 추적기에 넣는다 (멤버가 맞닿으면 0.1초 간격으로 촘촘하게).
 
 import type { Stage, TrackSample } from '../core/types';
-import type { EngineConfig, Quality } from './engine';
+import type { EngineConfig } from './engine';
+import type { Quality } from './quality';
 import { CutDetector, frameSignature } from './scene';
 import { Tracker, type Detection } from './tracker';
 import type { WorkerInit, WorkerReply } from './worker';
 import DetectWorker from './worker?worker&inline';
 
-export type { Quality } from './engine';
+export type { Quality } from './quality';
+export { QUALITY_LABEL } from './quality';
 
 export const ANALYZE_STEP = 0.2; // 초 (5Hz). 멤버가 맞닿은 구간은 0.1초로 촘촘하게
 const DENSE_STEP = 0.1;
 
-export const QUALITY_LABEL: Record<Quality, string> = { fast: '빠르게', accurate: '정확하게', best: '최고 (포즈 사용·느림)' };
 const MODEL_FILE: Record<Quality, string> = { fast: 'person_detector_fast.tflite', accurate: 'person_detector.tflite', best: 'person_detector.tflite' };
 const POSE_FILE = 'pose_landmarker.task';
 /** 검출·색 특징 계산용 축소 폭. "최고"는 멀리 있는 작은 멤버도 잡도록 크게 */

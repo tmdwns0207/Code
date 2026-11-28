@@ -1220,3 +1220,230 @@ input[type='range'] {
   border-radius: 12px;
   background: var(--bg);
 }
+
+/* ── 분석 진행 띠 ── */
+.job-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 14px 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid rgba(200, 255, 77, 0.35);
+}
+.wide .job-banner {
+  margin: 0;
+}
+.job-banner.inline {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.job-banner.error {
+  border-color: rgba(255, 123, 123, 0.5);
+}
+.job-banner .job-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 180px;
+}
+.job-banner .progress {
+  flex-basis: 100%;
+  order: 3;
+}
+.redetect summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+.redetect > * + * {
+  margin-top: 10px;
+}
+
+/* ── 무대 누르기 ── */
+.phone-stage,
+.stage-panel {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ripple {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 14px 20px;
+  border-radius: 999px;
+  background: rgba(11, 12, 14, 0.75);
+  font-weight: 800;
+  font-size: 18px;
+  pointer-events: none;
+  animation: ripple-out 0.65s ease-out forwards;
+}
+.ripple.l {
+  left: 8%;
+}
+.ripple.r {
+  right: 8%;
+}
+.ripple.c {
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+@keyframes ripple-out {
+  0% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ripple {
+    animation: none;
+  }
+}
+.countin {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: min(40vw, 260px);
+  font-weight: 900;
+  color: var(--lime);
+  background: rgba(11, 12, 14, 0.55);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.center-row {
+  justify-content: center;
+  margin-top: 6px;
+}
+.center-text {
+  text-align: center;
+  margin: 8px 0 0;
+}
+.pill-toggle {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.pill-toggle.on {
+  background: var(--lime);
+  color: var(--lime-ink);
+  border-color: var(--lime);
+}
+.help-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: grid;
+  place-items: center;
+  z-index: 40;
+  padding: 16px;
+}
+.help-overlay .card {
+  max-width: 420px;
+  width: 100%;
+}
+.keys {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  margin: 14px 0;
+}
+.keys dt {
+  font-weight: 800;
+  font-family: ui-monospace, monospace;
+}
+.keys dd {
+  margin: 0;
+  color: #d6d8dc;
+}
+.conflict-bar {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px));
+  background: #3a2a10;
+  border-bottom: 1px solid #ffd166;
+  font-size: 14px;
+}
+.open-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.check-line {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 14px;
+}
+.check-line input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--lime);
+  flex: none;
+}
+.tip-card {
+  border: 1px solid rgba(255, 209, 102, 0.5);
+}
+.section-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.thumb-sm {
+  width: 96px;
+  height: 54px;
+  border-radius: 8px;
+  overflow: hidden;
+  flex: none;
+  border: 0;
+  padding: 0;
+  background: var(--surface-2);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-weight: 800;
+}
+.thumb-sm img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.thumb-sm.team {
+  background: rgba(200, 255, 77, 0.12);
+  color: var(--lime);
+}
+.item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+@media (max-width: 520px) {
+  .project-item {
+    flex-wrap: wrap;
+  }
+  .item-actions {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+}

@@ -2,7 +2,7 @@
 
 import { beatIndexAt, countAt, shiftByCounts } from '../core/beats';
 import { myPartJump, mySegments, partAt } from '../core/parts';
-import type { Analysis } from '../core/types';
+import type { Analysis, PlaybackState } from '../core/types';
 import type { Clock } from './clock';
 
 export const RATES = [0.5, 0.75, 1, 1.25, 1.5];
@@ -18,6 +18,8 @@ export interface PlayerSettings {
   myPartOnly: boolean;
   showMinimap: boolean;
   voice: boolean;
+  /** 반복할 때마다 처음으로 돌아가 4박(5·6·7·8) 세고 시작 */
+  countIn: boolean;
 }
 
 export interface Snapshot {
@@ -25,6 +27,8 @@ export interface Snapshot {
   time: number;
   playing: boolean;
   toast: { id: number; msg: string } | null;
+  /** 카운트인 중이면 지금 숫자 (5~8) */
+  countIn: number | null;
 }
 
 const PREF_KEY = 'mirrorstep:prefs';
@@ -40,7 +44,7 @@ function loadPrefs(): Partial<PlayerSettings> {
 
 function savePrefs(s: PlayerSettings) {
   try {
-    localStorage.setItem(PREF_KEY, JSON.stringify({ mirror: s.mirror, rate: s.rate, voice: s.voice }));
+    localStorage.setItem(PREF_KEY, JSON.stringify({ mirror: s.mirror, rate: s.rate, voice: s.voice, countIn: s.countIn }));
   } catch {
     /* 저장 불가 환경(시크릿 창 등)은 무시 */
   }
@@ -61,23 +65,75 @@ export class PlayerEngine {
     analysis: Analysis,
     myTrackId: number | undefined,
     private readonly opts: { metronome: boolean },
+    resume?: PlaybackState,
   ) {
     this.analysis = analysis;
     this.myTrackId = myTrackId;
     const prefs = loadPrefs();
+    // 프로젝트마다 마지막 연습 상태가 있으면 그대로 이어서
     const settings: PlayerSettings = {
-      mirror: prefs.mirror ?? true,
-      rate: prefs.rate && RATES.includes(prefs.rate) ? prefs.rate : 1,
-      selected: myTrackId ?? null,
-      loop: null,
-      loopOn: false,
-      loopCount: 0,
+      mirror: resume?.mirror ?? prefs.mirror ?? true,
+      rate: resume && RATES.includes(resume.rate) ? resume.rate : prefs.rate && RATES.includes(prefs.rate) ? prefs.rate : 1,
+      selected: resume ? resume.selected : (myTrackId ?? null),
+      loop: resume?.loop ?? null,
+      loopOn: resume?.loopOn ?? false,
+      loopCount: resume?.loopOn ? 1 : 0,
       myPartOnly: false,
       showMinimap: false,
       voice: prefs.voice ?? false,
+      countIn: prefs.countIn ?? false,
     };
     clock.setRate(settings.rate);
-    this.snap = { settings, time: 0, playing: false, toast: null };
+    // 끝까지 본 영상은 처음부터
+    const startAt = resume && resume.t > 0 && resume.t < analysis.project.video.duration - 1 ? resume.t : 0;
+    if (startAt > 0) clock.seek(startAt);
+    this.snap = { settings, time: startAt, playing: false, toast: null, countIn: null };
+  }
+
+  /** 이어보기용 지금 상태 */
+  playbackState(): PlaybackState {
+    const s = this.snap.settings;
+    return { t: Math.round(this.clock.currentTime() * 10) / 10, rate: s.rate, mirror: s.mirror, selected: s.selected, loop: s.loop, loopOn: s.loopOn };
+  }
+
+  private countTimer: number | undefined;
+
+  /** 4박을 세고 재생 (반복 시작 때) */
+  private startCountIn() {
+    const beats = this.analysis.beats;
+    const beatSec = beats && beats.bpm > 0 ? 60 / beats.bpm : 0.5;
+    const ms = (beatSec / this.snap.settings.rate) * 1000;
+    this.clock.pause();
+    let n = 5;
+    const step = () => {
+      if (n > 8) {
+        this.emit({ countIn: null });
+        void this.clock.play();
+        return;
+      }
+      this.emit({ countIn: n });
+      if (this.snap.settings.voice && 'speechSynthesis' in window) {
+        const u = new SpeechSynthesisUtterance(String(n));
+        u.lang = 'ko-KR';
+        u.rate = 1.6;
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(u);
+      } else this.click(n === 5);
+      n++;
+      this.countTimer = window.setTimeout(step, ms);
+    };
+    window.clearTimeout(this.countTimer);
+    this.ensureAudio(true);
+    step();
+  }
+
+  private cancelCountIn() {
+    window.clearTimeout(this.countTimer);
+    if (this.snap.countIn !== null) this.emit({ countIn: null });
+  }
+
+  toggleCountIn() {
+    this.set({ countIn: !this.snap.settings.countIn });
   }
 
   subscribe = (fn: () => void) => {
@@ -122,7 +178,10 @@ export class PlayerEngine {
         this.clock.seek(s.loop.a);
         t = s.loop.a;
         this.lastBeat = -1;
-        if (playing) this.set({ loopCount: s.loopCount + 1 });
+        if (playing) {
+          this.set({ loopCount: s.loopCount + 1 });
+          if (s.countIn) this.startCountIn();
+        }
       }
     } else if (s.myPartOnly) {
       const jump = myPartJump(mySegments(this.analysis.parts, this.myTrackId), t);
@@ -178,8 +237,9 @@ export class PlayerEngine {
     o.stop(ac.currentTime + 0.07);
   }
 
-  private ensureAudio() {
-    if (!this.opts.metronome) return;
+  /** 소리는 사용자가 누른 순간에만 켤 수 있어 재생 버튼에서 미리 준비한다 */
+  private ensureAudio(force = false) {
+    if (!this.opts.metronome && !force) return;
     try {
       this.audio ??= new AudioContext();
       if (this.audio.state === 'suspended') void this.audio.resume();
@@ -189,7 +249,14 @@ export class PlayerEngine {
   }
 
   async togglePlay() {
-    this.ensureAudio();
+    this.ensureAudio(this.snap.settings.countIn);
+    if (this.snap.countIn !== null) {
+      // 카운트인 중에 누르면 멈춤
+      this.cancelCountIn();
+      this.clock.pause();
+      this.tick();
+      return;
+    }
     if (this.clock.paused) {
       try {
         await this.clock.play();
@@ -206,7 +273,10 @@ export class PlayerEngine {
     const d = this.clock.duration || this.analysis.project.video.duration;
     const tt = Math.max(0, Math.min(d, t));
     if (s.loopOn && s.loop && (tt < s.loop.a - 0.05 || tt > s.loop.b + 0.05)) this.set({ loopOn: false });
+    const wasCounting = this.snap.countIn !== null;
+    this.cancelCountIn();
     this.clock.seek(tt);
+    if (wasCounting) void this.clock.play();
     this.lastBeat = -1;
     this.tick();
   }
@@ -290,6 +360,7 @@ export class PlayerEngine {
   }
 
   dispose() {
+    window.clearTimeout(this.countTimer);
     this.clock.dispose();
     void this.audio?.close();
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();

@@ -6,6 +6,8 @@ import type { Beats, Part, Stage, TrackSample } from '../core/types';
 export interface ServerConfig {
   url: string;
   password: string;
+  /** 연결 확인을 통과한 적이 있는지 (자동 분석 위치 판단용) */
+  verified?: boolean;
 }
 
 export interface ServerInfo {
@@ -33,6 +35,13 @@ export interface ServerProgress {
 }
 
 export class ServerError extends Error {}
+
+/** 다른 팀원이 먼저 고쳐서 저장이 거절됨. current = 서버의 최신 내용 */
+export class ConflictError extends ServerError {
+  constructor(readonly current: unknown) {
+    super('다른 팀원이 먼저 고쳤어요.');
+  }
+}
 
 const KEY = 'mirrorstep:server';
 
@@ -74,7 +83,7 @@ function headers(c: ServerConfig): Record<string, string> {
   return { 'X-Team-Password': encodeURIComponent(c.password) };
 }
 
-async function call<T>(c: ServerConfig, path: string, init: RequestInit = {}): Promise<T> {
+export async function call<T>(c: ServerConfig, path: string, init: RequestInit = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(normalizeUrl(c.url) + path, { ...init, headers: { ...headers(c), ...(init.headers ?? {}) } });
@@ -86,6 +95,7 @@ async function call<T>(c: ServerConfig, path: string, init: RequestInit = {}): P
     );
   }
   if (res.status === 401) throw new ServerError('팀 비밀번호가 맞지 않아요.');
+  if (res.status === 409) throw new ConflictError(((await res.json()) as { current?: unknown }).current);
   if (!res.ok) {
     let msg = `서버 오류 (${res.status})`;
     try {
@@ -106,10 +116,18 @@ export async function checkServer(c: ServerConfig): Promise<ServerInfo> {
   return info;
 }
 
-function upload(c: ServerConfig, video: Blob, fields: Record<string, string>, onProgress: (r: number) => void, signal: AbortSignal): Promise<{ id: string; status: string }> {
+export function upload<T = { id: string; status: string }>(
+  c: ServerConfig,
+  video: Blob,
+  fields: Record<string, string>,
+  onProgress: (r: number) => void,
+  signal: AbortSignal,
+  path = '/api/jobs',
+  filename = 'video.mp4',
+): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', normalizeUrl(c.url) + '/api/jobs');
+    xhr.open('POST', normalizeUrl(c.url) + path);
     for (const [k, v] of Object.entries(headers(c))) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
@@ -123,15 +141,15 @@ function upload(c: ServerConfig, video: Blob, fields: Record<string, string>, on
           /* 무시 */
         }
         reject(new ServerError(msg));
-      } else resolve(JSON.parse(xhr.responseText) as { id: string; status: string });
+      } else resolve(JSON.parse(xhr.responseText) as T);
     };
-    xhr.onerror = () => reject(new ServerError('영상을 올리는 중 연결이 끊겼어요.'));
+    xhr.onerror = () => reject(new ServerError('영상을 올리는 중 연결이 끊겼어요. 같은 와이파이인지 확인하세요.'));
     signal.addEventListener('abort', () => {
       xhr.abort();
       reject(new DOMException('분석을 멈췄어요.', 'AbortError'));
     });
     const form = new FormData();
-    form.append('video', video, 'video.mp4');
+    form.append('video', video, filename);
     for (const [k, v] of Object.entries(fields)) form.append(k, v);
     xhr.send(form);
   });

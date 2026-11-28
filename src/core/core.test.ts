@@ -215,3 +215,19 @@ describe('무대 영역', () => {
     expect(f(10, 300, 60, 300)).toBe(false); // 화면 왼쪽 끝
   });
 });
+
+describe('팀: 서버 결과를 두 번 반영하지 않기', () => {
+  it('다른 팀원이 이미 반영하고 이름을 붙였으면, 열 때 이름이 지워지지 않는다', async () => {
+    const { withServerResult } = await import('../team');
+    const { emptyAnalysis } = await import('./io');
+    const result = { resultId: 'r1', width: 1280, height: 720, duration: 20, sampleRate: 10, tracks: { '1': [[0, 1, 2, 3, 4, 0.9]] as [number, number, number, number, number, number][] }, beats: null, parts: [] };
+    const base = { id: 't-x', analysis: emptyAnalysis('t-x', 'a', 1280, 720, 20), isDemo: false, hasVideo: false, dismissedSwaps: [], analyzed: false, updatedAt: 0 };
+    // 팀원 A: 반영 → 이름 붙임
+    const a1 = withServerResult(base, result);
+    expect(a1.analysis.serverResultId).toBe('r1');
+    const named = { ...a1, analysis: { ...a1.analysis, members: a1.analysis.members.map((m) => ({ ...m, name: '수빈' })) } };
+    // 팀원 B: 공유 데이터(이름 포함)를 받은 새 기기 → 같은 결과를 다시 반영하지 않음
+    const b = withServerResult({ ...base, analysis: named.analysis }, result);
+    expect(b.analysis.members[0].name).toBe('수빈');
+  });
+});

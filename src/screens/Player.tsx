@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { go, routes } from '../App';
 import { IconBack, IconMirror, IconMusic, IconPause, IconPlay, IconRepeat, IconRoute, IconShare } from '../components/Icons';
+import { JobBanner } from '../components/JobBanner';
 import { Timeline } from '../components/Timeline';
+import { useKeepAwake } from '../player/keepAwake';
+import { getProject, putProject } from '../core/storage';
+import { notifyChanged } from '../projectBus';
+import { captureThumb } from '../player/thumb';
 import { countAt, eightCountDuration, nearestBeatIndex } from '../core/beats';
 import { fmtTime } from '../core/format';
 import { toAnalysisJSON } from '../core/io';
@@ -41,11 +46,13 @@ export function PlayerScreen({
   update,
   videoUrl,
   attachVideo,
+  videoError,
 }: {
   record: ProjectRecord;
   update: Update;
   videoUrl: string | null;
   attachVideo: (f: File) => Promise<void>;
+  videoError?: string | null;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [engine, setEngine] = useState<PlayerEngine | null>(null);
@@ -55,9 +62,9 @@ export function PlayerScreen({
   useEffect(() => {
     let e: PlayerEngine | null = null;
     if (record.isDemo) {
-      e = new PlayerEngine(new DemoClock(duration), record.analysis, record.myTrackId, { metronome: true });
+      e = new PlayerEngine(new DemoClock(duration), record.analysis, record.myTrackId, { metronome: true }, record.playback);
     } else if (videoUrl && videoRef.current && videoReady) {
-      e = new PlayerEngine(new VideoClock(videoRef.current), record.analysis, record.myTrackId, { metronome: false });
+      e = new PlayerEngine(new VideoClock(videoRef.current), record.analysis, record.myTrackId, { metronome: false }, record.playback);
     }
     setEngine(e);
     return () => e?.dispose();
@@ -68,7 +75,27 @@ export function PlayerScreen({
     engine?.setAnalysis(record.analysis, record.myTrackId);
   }, [engine, record.analysis, record.myTrackId]);
 
-  const needsVideo = !record.isDemo && !videoUrl;
+  // 팀에서 가져온 프로젝트 등 목록 사진이 없으면 영상이 준비됐을 때 한 장 찍어 둔다
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!videoReady || !v || record.thumb) return;
+    const shot = () => {
+      const thumb = captureThumb(v);
+      if (thumb) update((r) => ({ ...r, thumb }));
+    };
+    if (v.currentTime > 0.5) shot();
+    else {
+      const once = () => {
+        v.removeEventListener('timeupdate', once);
+        shot();
+      };
+      v.addEventListener('timeupdate', once);
+      return () => v.removeEventListener('timeupdate', once);
+    }
+  }, [videoReady, record.thumb, update]);
+
+  // 팀 프로젝트는 영상 주소를 받는 동안 잠시 기다린다
+  const needsVideo = !record.isDemo && !videoUrl && (!record.remote || record.hasVideo || !!videoError);
 
   return (
     <>
@@ -77,6 +104,7 @@ export function PlayerScreen({
           ref={videoRef}
           className="hidden-video"
           src={videoUrl}
+          crossOrigin={/^https?:/.test(videoUrl) ? 'anonymous' : undefined}
           playsInline
           preload="auto"
           onLoadedData={() => setVideoReady(true)}
@@ -85,8 +113,9 @@ export function PlayerScreen({
       )}
       {needsVideo ? (
         <div className="page center-msg">
-          <h2>영상 파일을 연결해주세요</h2>
-          <p className="muted">이 기기에 저장된 영상이 없어요. 분석에 쓴 것과 같은 영상 파일을 골라주세요.</p>
+          <h2>{videoError ? '영상을 열 수 없어요' : '영상 파일을 연결해주세요'}</h2>
+          <p className="muted">{videoError ?? '이 기기에 저장된 영상이 없어요. 분석에 쓴 것과 같은 영상 파일을 골라주세요.'}</p>
+          {videoError && <p className="muted small">같은 영상 파일이 이 기기에 있으면 아래에서 골라도 돼요.</p>}
           <input type="file" accept="video/*" onChange={(e) => e.target.files?.[0] && void attachVideo(e.target.files[0])} />
           <button className="btn ghost" onClick={() => go(routes.home)}>
             처음으로
@@ -236,27 +265,81 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
     };
   }, [engine, W, H, duration]);
 
-  // 거울 앞 모드: 화면 꺼짐 방지
+  // 화면 꺼짐 방지: 거울 앞 모드이거나 재생 중일 때
+  useKeepAwake(wide || playing);
+
+  // 이어보기: 위치·속도·거울·반복 구간을 5초마다, 화면을 떠날 때 저장
   useEffect(() => {
-    if (!wide || !('wakeLock' in navigator)) return;
-    let lock: WakeLockSentinel | null = null;
-    let alive = true;
-    const req = async () => {
-      try {
-        lock = await navigator.wakeLock.request('screen');
-      } catch {
-        /* 배터리 절약 모드 등 */
-      }
+    let last = '';
+    const save = () => {
+      const pb = engine.playbackState();
+      const key = JSON.stringify(pb);
+      if (key === last) return;
+      last = key;
+      update((r) => ({ ...r, playback: pb, lastOpenedAt: Date.now() }));
     };
-    const onVis = () => document.visibilityState === 'visible' && alive && void req();
-    void req();
-    document.addEventListener('visibilitychange', onVis);
+    const iv = window.setInterval(save, 5000);
+    const onHide = () => document.visibilityState === 'hidden' && save();
+    document.addEventListener('visibilitychange', onHide);
     return () => {
-      alive = false;
-      document.removeEventListener('visibilitychange', onVis);
-      void lock?.release();
+      window.clearInterval(iv);
+      document.removeEventListener('visibilitychange', onHide);
+      // 화면을 떠날 때는 상위 화면이 먼저 사라질 수 있어 저장소에 바로 쓴다
+      const pb = engine.playbackState();
+      void getProject(record.id).then((r) => r && putProject({ ...r, playback: pb, lastOpenedAt: Date.now() }).then(() => notifyChanged(record.id)));
     };
-  }, [wide]);
+  }, [engine, update, record.id]);
+
+  // 무대 화면 누르기: 한 번 = 재생/정지, 왼쪽·오른쪽 두 번 = 2초 뒤로·앞으로, 가운데 두 번 = 거울
+  const [ripple, setRipple] = useState<{ side: 'l' | 'c' | 'r'; text: string; id: number } | null>(null);
+  const tapRef = useRef<{ t: number; timer: number } | null>(null);
+  const showRipple = (side: 'l' | 'c' | 'r', text: string) => {
+    const id = Date.now();
+    setRipple({ side, text, id });
+    window.setTimeout(() => setRipple((cur) => (cur && cur.id === id ? null : cur)), 650);
+  };
+  const stageGestures = {
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
+      if ((e.target as HTMLElement).closest('button,select,label,a')) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const fx = (e.clientX - rect.left) / rect.width;
+      const now = performance.now();
+      const prev = tapRef.current;
+      if (prev && now - prev.t < 300) {
+        window.clearTimeout(prev.timer);
+        tapRef.current = null;
+        if (fx < 0.38) {
+          engine.nudge(-2);
+          showRipple('l', '−2초');
+        } else if (fx > 0.62) {
+          engine.nudge(2);
+          showRipple('r', '+2초');
+        } else {
+          engine.toggleMirror();
+          showRipple('c', engine.settings.mirror ? '거울 켬' : '거울 끔');
+        }
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        tapRef.current = null;
+        const wasPlaying = !engine.clock.paused;
+        void engine.togglePlay();
+        showRipple('c', wasPlaying ? '일시정지' : '재생');
+      }, 260);
+      tapRef.current = { t: now, timer };
+    },
+  };
+  const rippleEl = ripple && (
+    <div key={ripple.id} className={`ripple ${ripple.side}`} aria-hidden="true">
+      {ripple.text}
+    </div>
+  );
+  const countInEl = snap.countIn !== null && (
+    <div className="countin" role="status" aria-live="assertive">
+      {snap.countIn}
+    </div>
+  );
 
   // PC 키보드 단축키
   useEffect(() => {
@@ -271,6 +354,8 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
       else if (e.key === ',') engine.counts(-8);
       else if (e.key === '.') engine.counts(8);
       else if (e.key === 'm' || e.key === 'M') engine.toggleMirror();
+      else if (e.key === 'c' || e.key === 'C') engine.toggleCountIn();
+      else if (e.key === '?') setHelp((h) => !h);
       else if (e.key === 'l' || e.key === 'L') engine.toggleLoop();
       else if (e.key === '[' || e.key === ']') {
         const i = RATES.indexOf(engine.settings.rate);
@@ -282,6 +367,7 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
     return () => window.removeEventListener('keydown', on);
   }, [engine]);
 
+  const [help, setHelp] = useState(false);
   // 토스트
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
@@ -356,7 +442,8 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
   );
 
   const subtitle = `${record.analyzed ? `${members.length}인 · ` : ''}${fmtTime(duration)} · ${record.analyzed ? '분석 완료' : '영상만'}`;
-  const back = () => go(routes.setup(record.id));
+  const back = () => go(routes.home);
+  const toSetup = () => go(routes.setup(record.id));
 
   const toastEl = toast && (
     <div className="toast" role="status">
@@ -380,11 +467,17 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
     return (
       <div className="wide">
         <header className="wide-head">
-          <button className="icon-btn" onClick={back} aria-label="멤버·파트 화면으로">
+          <button className="icon-btn" onClick={back} aria-label="처음 화면으로">
             <IconBack />
           </button>
           <h1 className="wide-title">{a.project.title}</h1>
+          <button className="btn small" onClick={toSetup}>
+            멤버·파트
+          </button>
           <span className="muted small">거울 앞 모드 · 화면이 꺼지지 않아요</span>
+          <button className="btn small ghost" onClick={() => setHelp(true)} aria-label="단축키 보기">
+            ?
+          </button>
           <div className="grow" />
           <button className={`toggle${s.mirror ? ' on' : ''}`} onClick={() => engine.toggleMirror()} aria-pressed={s.mirror}>
             거울모드 {s.mirror ? '켬' : '끔'}
@@ -392,15 +485,21 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
           <button className={`toggle${s.voice ? ' on' : ''}`} onClick={() => engine.toggleVoice()} aria-pressed={s.voice}>
             음성 카운트 {s.voice ? '켬' : '끔'}
           </button>
+          <button className={`toggle${s.countIn ? ' on' : ''}`} onClick={() => engine.toggleCountIn()} aria-pressed={s.countIn} title="반복할 때마다 5·6·7·8 세고 시작">
+            반복 전 카운트 {s.countIn ? '켬' : '끔'}
+          </button>
           {canExport && (
             <button className="icon-btn" onClick={share} aria-label="분석 파일 공유">
               <IconShare />
             </button>
           )}
         </header>
+        <JobBanner projectId={record.id} />
         <div className="wide-body">
-          <section className="panel stage-panel">
+          <section className="panel stage-panel" {...stageGestures}>
             <canvas ref={stageRef} className="stage-canvas" />
+            {countInEl}
+            {rippleEl}
             <div className="badge dark tl">전체 무대 · {s.rate}x</div>
             <button className="count-box wide-count" onClick={calibrateOne} title="누르면 지금 박을 1로 맞춰요">
               <div ref={countRef} className="count-big" />
@@ -476,6 +575,25 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
             </button>
           </div>
         </footer>
+        {help && (
+          <div className="help-overlay" role="dialog" aria-label="단축키" onClick={() => setHelp(false)}>
+            <div className="card">
+              <h2>단축키</h2>
+              <dl className="keys">
+                <dt>Space</dt><dd>재생·정지</dd>
+                <dt>← →</dt><dd>2초 이동</dd>
+                <dt>, .</dt><dd>8카운트 이동</dd>
+                <dt>[ ]</dt><dd>속도 낮추기·높이기</dd>
+                <dt>M</dt><dd>거울</dd>
+                <dt>L</dt><dd>A-B 반복 (지금 파트)</dd>
+                <dt>C</dt><dd>반복 전 카운트</dd>
+                <dt>F11</dt><dd>전체 화면 (Windows 앱)</dd>
+                <dt>화면</dt><dd>한 번 누르기 재생·정지, 양옆 두 번 2초 이동</dd>
+              </dl>
+              <p className="muted small">아무 곳이나 누르면 닫혀요</p>
+            </div>
+          </div>
+        )}
         {toastEl}
       </div>
     );
@@ -486,24 +604,23 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
   return (
     <div className="phone">
       <header className="phone-head">
-        <button className="icon-btn" onClick={back} aria-label="멤버·파트 화면으로">
+        <button className="icon-btn" onClick={back} aria-label="처음 화면으로">
           <IconBack />
         </button>
         <div className="phone-title">
           <h1>{a.project.title}</h1>
           <div className="muted small">{subtitle}</div>
         </div>
-        {canExport ? (
-          <button className="icon-btn" onClick={share} aria-label="분석 파일 공유">
-            <IconShare />
-          </button>
-        ) : (
-          <span className="icon-spacer" />
-        )}
+        <button className="btn small" onClick={toSetup}>
+          멤버·파트
+        </button>
       </header>
+      <JobBanner projectId={record.id} />
 
-      <section className="phone-stage">
+      <section className="phone-stage" {...stageGestures}>
         <canvas ref={stageRef} className="stage-canvas" />
+        {countInEl}
+        {rippleEl}
         <div className="stage-badges">
           {s.mirror && <span className="badge lime">거울모드</span>}
           <span className="badge dark">{s.rate}x</span>
@@ -667,9 +784,15 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
             +2s
           </button>
         </div>
-        <button className={`voice-line small${s.voice ? ' on' : ''}`} onClick={() => engine.toggleVoice()}>
-          음성 카운트 {s.voice ? '켬' : '끔'}
-        </button>
+        <div className="row gap wrap center-row">
+          <button className={`pill-toggle${s.voice ? ' on' : ''}`} onClick={() => engine.toggleVoice()} aria-pressed={s.voice}>
+            음성 카운트 {s.voice ? '켬' : '끔'}
+          </button>
+          <button className={`pill-toggle${s.countIn ? ' on' : ''}`} onClick={() => engine.toggleCountIn()} aria-pressed={s.countIn}>
+            반복 전 5·6·7·8 {s.countIn ? '켬' : '끔'}
+          </button>
+        </div>
+        <p className="muted tiny center-text">화면을 한 번 누르면 재생·정지, 양옆을 두 번 누르면 2초 이동, 가운데를 두 번 누르면 거울</p>
       </div>
       {toastEl}
     </div>

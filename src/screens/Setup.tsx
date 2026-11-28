@@ -204,7 +204,7 @@ export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecor
         </>
       )}
 
-      {!record.isDemo && videoUrl && <AutoDetect record={record} update={update} videoUrl={videoUrl} />}
+      {!record.isDemo && record.hasVideo && <AutoDetect record={record} />}
 
       <div className="row gap wrap check-row">
         {hasTracks && (

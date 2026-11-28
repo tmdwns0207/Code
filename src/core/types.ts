@@ -85,6 +85,8 @@ export interface Analysis {
   merges: Merge[];
   /** (확장) 사용자가 알려준 멤버 수. 이보다 많이 잡힌 ID는 합칠 후보로 보여준다 */
   expectedMembers?: number;
+  /** (확장) 이미 반영한 팀 서버 자동 분석 결과 번호 — 팀원 모두가 공유해 같은 결과를 두 번 반영하지 않게 */
+  serverResultId?: string;
 }
 
 /** 기기에 저장하는 프로젝트 레코드 (IndexedDB) */
@@ -103,6 +105,26 @@ export interface ProjectRecord {
   /** 분석 데이터가 있는지(영상만 연 경우 false) */
   analyzed: boolean;
   updatedAt: number;
+  /** 마지막 연습 상태 (이어보기) */
+  playback?: PlaybackState;
+  /** 목록에 보여줄 작은 장면 (JPEG data URL) */
+  thumb?: string;
+  lastOpenedAt?: number;
+  /** 팀 서버에 올린 프로젝트면 연결 정보 (version = 마지막으로 맞춘 서버 버전) */
+  remote?: { url: string; id: string; version: number };
+  /** 반영한 서버 자동 분석 결과 번호 */
+  appliedResultId?: string;
+  /** 팀에 올리기로 했지만 아직 못 올림 */
+  shareToTeam?: boolean;
+}
+
+export interface PlaybackState {
+  t: number;
+  rate: number;
+  mirror: boolean;
+  selected: number | null;
+  loop: { a: number; b: number } | null;
+  loopOn: boolean;
 }
 
 export interface Box {

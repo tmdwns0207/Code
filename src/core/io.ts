@@ -85,6 +85,7 @@ export function fromAnalysisJSON(input: unknown): Analysis {
     idFixes: Array.isArray(root.idFixes) ? (root.idFixes as Analysis['idFixes']) : [],
     merges: Array.isArray(root.merges) ? (root.merges as Analysis['merges']) : [],
     expectedMembers: typeof root.expectedMembers === 'number' ? root.expectedMembers : undefined,
+    serverResultId: typeof root.serverResultId === 'string' ? root.serverResultId : undefined,
   };
   return ensureMembers(a);
 }
@@ -103,6 +104,7 @@ export function toAnalysisJSON(a: Analysis): Record<string, unknown> {
     idFixes: a.idFixes,
     merges: a.merges,
     expectedMembers: a.expectedMembers,
+    serverResultId: a.serverResultId,
   };
 }
 

@@ -13,7 +13,8 @@ import { colorFeature, rectFeature } from './appearance';
 import { fusePose, poseToBox, type PoseBox } from './pose';
 import type { Detection } from './tracker';
 
-export type Quality = 'fast' | 'accurate' | 'best';
+import type { Quality } from './quality';
+export type { Quality };
 
 export interface EngineConfig {
   quality: Quality;

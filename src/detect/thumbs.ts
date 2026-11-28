@@ -18,6 +18,7 @@ export async function makeThumbs(videoUrl: string, reqs: ThumbRequest[], signal:
   await new Promise<void>((res, rej) => {
     v.onloadeddata = () => res();
     v.onerror = () => rej(new Error('영상을 열 수 없어요'));
+    if (/^https?:/.test(videoUrl)) v.crossOrigin = 'anonymous';
     v.src = videoUrl;
   });
   const c = document.createElement('canvas');

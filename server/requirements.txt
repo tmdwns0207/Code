@@ -10,3 +10,4 @@ scipy>=1.11
 librosa>=0.10
 imageio-ffmpeg>=0.5
 lap>=0.5.12
+starlette>=0.39  # 영상 부분 요청(Range) 지원

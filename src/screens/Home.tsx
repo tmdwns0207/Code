@@ -9,7 +9,7 @@ import { deleteProject, listProjects, putProject, putVideo } from '../core/stora
 import type { ProjectRecord } from '../core/types';
 import { checkServer, loadServerConfig, saveServerConfig, type ServerConfig } from '../detect/server';
 import { onProjectChanged } from '../projectBus';
-import { listTeam, openTeamProject, saveTeamVideoLocally, shareExisting, teamConfig, type TeamMeta } from '../team';
+import { deleteTeam, listTeam, openTeamProject, saveTeamVideoLocally, shareExisting, teamConfig, type TeamMeta } from '../team';
 import { newDemoRecord } from '../useProject';
 import { captureThumb } from '../player/thumb';
 
@@ -59,6 +59,7 @@ export function Home() {
   const [error, setError] = useState<string | null>(null);
   const [storage, setStorage] = useState<{ used: number; quota: number; persisted: boolean } | null>(null);
   const [cfgVersion, setCfgVersion] = useState(0);
+  const [delTeam, setDelTeam] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const tc = teamConfig();
 
@@ -218,9 +219,23 @@ export function Home() {
                     {localTeamIds.has(t.id) ? ' · 이 기기에 있음' : ''}
                   </div>
                 </div>
-                <button className="btn small primary" onClick={() => void openTeam(t.id)} disabled={!!busy}>
-                  {localTeamIds.has(t.id) ? '열기' : '가져와 연습'}
-                </button>
+                <div className="item-actions">
+                  <button className="btn small primary" onClick={() => void openTeam(t.id)} disabled={!!busy}>
+                    {localTeamIds.has(t.id) ? '열기' : '가져와 연습'}
+                  </button>
+                  <button
+                    className={`btn small ${delTeam === t.id ? 'danger' : 'ghost'}`}
+                    onBlur={() => setDelTeam(null)}
+                    onClick={() => {
+                      if (delTeam !== t.id) return setDelTeam(t.id);
+                      setDelTeam(null);
+                      const c = teamConfig();
+                      if (c) void deleteTeam(c, t.id).then(refreshTeam, (e) => setTeamErr(e instanceof Error ? e.message : String(e)));
+                    }}
+                  >
+                    {delTeam === t.id ? '팀 전체에서 삭제' : '삭제'}
+                  </button>
+                </div>
               </li>
             ))}
           </ul>

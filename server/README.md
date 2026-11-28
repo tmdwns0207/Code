@@ -5,10 +5,11 @@
 
 | | 이 기기 분석 | 팀 분석 서버 |
 |---|---|---|
-| 사람 찾기 | MediaPipe (가벼움) | YOLO11 포즈 모델 |
+| 사람 찾기 | MediaPipe (가벼움) | YOLO11 포즈 모델 (GPU면 FP16) |
 | 추적 | 앱 자체 추적기 | BoT-SORT (재식별·카메라 움직임 보정) + 같은 묶기 단계 |
 | 박자 | 직접 입력 | 자동 (librosa) |
 | 파트 | 직접 입력 | 자동 후보 (앞·가운데에 있는 멤버 기준, 고쳐 써야 함) |
+| 팀 공유 | — | 영상·이름·파트를 팀원과 함께 (팀 프로젝트) |
 | 3분 영상 | 수 분 (기기 성능에 따라) | GPU 기준 1~3분 예상 (확인 전) |
 
 ## 준비물
@@ -41,11 +42,19 @@
 - **Windows 앱**: 같은 화면에서 서버 주소와 비밀번호를 넣어요.
 - 웹 링크(claude.ai) 버전은 보안 정책 때문에 분석 서버에 연결할 수 없어요.
 
+## 팀 프로젝트 (함께 쓰기)
+
+- 앱에서 영상을 열 때 **"팀에 공유"** 를 켜 두면 영상이 이 서버에 올라가 분석되고, 팀원은 처음 화면의 **팀 프로젝트**에서 골라 바로 연습해요.
+- 이름·파트·ID 보정은 팀원 모두에게 같이 보여요. 두 사람이 동시에 고치면 나중에 저장한 사람에게 "팀원 것 불러오기 / 내 것으로 덮어쓰기"를 물어봐요.
+- "내 파트", 마지막으로 본 위치 같은 개인 설정은 각자 기기에만 남아요.
+- 팀원은 영상을 서버에서 바로 재생해요(원하는 곳으로 바로 이동 가능). 연습실 와이파이가 불안하면 목록의 **기기에 저장**으로 내려받아 두세요.
+
 ## 개인정보·저작권
 
-- 올린 영상은 분석이 끝나면 서버에서 **바로 지워요**. 사람 위치 같은 숫자 결과만 `data/results` 에 남아요 (같은 영상을 다시 분석하지 않으려고).
-- 팀 비밀번호가 없으면 아무 작업도 할 수 없어요. 인터넷(공유기 밖)에 이 포트를 열지 마세요.
-- 결과를 지우려면 `data` 폴더를 지우면 돼요.
+- **팀 프로젝트 영상은 서버에 남아요** (`data/projects`). 팀에서 삭제하면(처음 화면 → 팀 프로젝트 → 삭제) 영상과 분석이 함께 지워져요.
+- "팀에 공유"를 끄고 분석만 맡긴 영상은 분석이 끝나면 **바로 지워요**. 사람 위치 같은 숫자 결과만 `data/results` 에 남아요 (같은 영상을 다시 분석하지 않으려고).
+- 팀 비밀번호가 없으면 목록·영상·분석 모두 볼 수 없어요. 영상 주소에는 12시간짜리 서명이 붙어요. 인터넷(공유기 밖)에 이 포트를 열지 마세요.
+- 모두 지우려면 `data` 폴더를 지우면 돼요.
 
 ## 문제 해결
 
@@ -65,5 +74,8 @@ python -m venv .venv && .venv/bin/pip install torch -r requirements.txt pytest h
 .venv/bin/python -m mirrorstep_server --password 팀비번 --static ../dist
 ```
 
-API: `GET /api/health`, `POST /api/jobs` (video, expectedMembers, stageCorners), `GET /api/jobs/{id}`, `GET /api/jobs/{id}/result`, `DELETE /api/jobs/{id}`.
+API
+- 분석만: `POST /api/jobs` (video, expectedMembers, stageCorners), `GET /api/jobs/{id}`, `GET /api/jobs/{id}/result`, `DELETE /api/jobs/{id}`
+- 팀 프로젝트: `GET/POST /api/projects`, `GET/DELETE /api/projects/{id}`, `PUT /api/projects/{id}/analysis` (baseVersion, 충돌이면 409), `POST /api/projects/{id}/analyze`, `GET /api/projects/{id}/video-url` → `GET /api/projects/{id}/video?token=…` (Range 지원)
+- `GET /api/health`
 모든 작업 요청은 `X-Team-Password` 헤더(URL 인코딩)가 필요해요.

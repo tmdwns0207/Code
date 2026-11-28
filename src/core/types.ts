@@ -1,0 +1,110 @@
+// 설계서 "데이터 모델"을 그대로 따른다. 영상 하나당 분석 JSON 하나.
+// 설계서에 없는 확장 필드는 주석에 (확장)으로 표시한다.
+
+export interface VideoMeta {
+  url?: string;
+  fps: number;
+  width: number;
+  height: number;
+  duration: number;
+}
+
+export interface ProjectInfo {
+  id: string;
+  title: string;
+  teamId?: string;
+  video: VideoMeta;
+}
+
+export interface Member {
+  trackId: number;
+  name: string;
+  color: string;
+  assignedUser?: string;
+  /** (확장) "멤버 아님"으로 제외한 트랙 */
+  hidden?: boolean;
+}
+
+/** [시간, x, y, w, h, 신뢰도] */
+export type TrackSample = [number, number, number, number, number, number];
+
+export interface Tracks {
+  sampleRate: number;
+  data: Record<string, TrackSample[]>;
+}
+
+export type PartType = 'all' | 'solo' | 'center' | 'unit';
+
+export interface Part {
+  start: number;
+  end: number;
+  trackIds: number[];
+  type: PartType;
+  source: 'auto' | 'manual';
+  /** (확장) "인트로", "후렴 1" 같은 구간 이름 */
+  label?: string;
+}
+
+export interface Beats {
+  bpm: number;
+  times: number[];
+  countOneAt: number;
+}
+
+export interface Stage {
+  /** 무대 바닥 네 꼭짓점: 앞-왼, 앞-오, 뒤-오, 뒤-왼 (영상 픽셀 좌표) */
+  corners: [number, number][];
+}
+
+export interface Loop {
+  name: string;
+  start: number;
+  end: number;
+}
+
+export interface IdFix {
+  at: number;
+  swap: [number, number];
+}
+
+/** (확장) 짧게 잡힌 ID를 다른 멤버에 합친 기록. 원본 추적은 그대로 둔다. */
+export interface Merge {
+  from: number;
+  into: number;
+}
+
+export interface Analysis {
+  project: ProjectInfo;
+  members: Member[];
+  tracks: Tracks;
+  parts: Part[];
+  beats?: Beats;
+  stage?: Stage;
+  loops: Loop[];
+  idFixes: IdFix[];
+  merges: Merge[];
+}
+
+/** 기기에 저장하는 프로젝트 레코드 (IndexedDB) */
+export interface ProjectRecord {
+  id: string;
+  analysis: Analysis;
+  isDemo: boolean;
+  /** 영상 Blob이 IndexedDB에 저장되어 있는지 */
+  hasVideo: boolean;
+  /** 이 기기 사용자의 "내 파트" 멤버 */
+  myTrackId?: number;
+  /** 사용자가 "아니요"로 넘긴 ID 교환 제안 (시간·멤버 키) */
+  dismissedSwaps: string[];
+  /** 분석 데이터가 있는지(영상만 연 경우 false) */
+  analyzed: boolean;
+  updatedAt: number;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  conf: number;
+}

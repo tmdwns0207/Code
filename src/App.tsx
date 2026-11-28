@@ -1,0 +1,48 @@
+import { useEffect, useState } from 'react';
+import { Home } from './screens/Home';
+import { PlayerScreen } from './screens/Player';
+import { SetupScreen } from './screens/Setup';
+import { useProject } from './useProject';
+
+type Route = { name: 'home' } | { name: 'setup'; id: string } | { name: 'play'; id: string };
+
+function parseHash(): Route {
+  const h = window.location.hash.replace(/^#\/?/, '');
+  const m = h.match(/^p\/([^/]+)\/(setup|play)$/);
+  if (m) return { name: m[2] as 'setup' | 'play', id: decodeURIComponent(m[1]) };
+  return { name: 'home' };
+}
+
+export function go(path: string) {
+  window.location.hash = path;
+}
+
+export function App() {
+  const [route, setRoute] = useState<Route>(parseHash);
+  useEffect(() => {
+    const on = () => setRoute(parseHash());
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+
+  if (route.name === 'home') return <Home />;
+  return <ProjectRoute key={route.id} id={route.id} screen={route.name} />;
+}
+
+function ProjectRoute({ id, screen }: { id: string; screen: 'setup' | 'play' }) {
+  const p = useProject(id);
+  if (p.state.status === 'loading') return <div className="center-msg">불러오는 중…</div>;
+  if (p.state.status === 'missing')
+    return (
+      <div className="center-msg">
+        <p>프로젝트를 찾을 수 없어요. 이 기기에 저장된 프로젝트만 열 수 있어요.</p>
+        <button className="btn" onClick={() => go('/')}>
+          처음으로
+        </button>
+      </div>
+    );
+  if (p.state.status === 'error') return <div className="center-msg">저장소를 열 수 없어요: {p.state.message}</div>;
+  const record = p.state.record;
+  if (screen === 'setup') return <SetupScreen record={record} update={p.update} />;
+  return <PlayerScreen record={record} update={p.update} videoUrl={p.videoUrl} attachVideo={p.attachVideo} />;
+}

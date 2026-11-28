@@ -1,0 +1,659 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { go } from '../App';
+import { IconBack, IconMirror, IconMusic, IconPause, IconPlay, IconRepeat, IconRoute, IconShare } from '../components/Icons';
+import { Timeline } from '../components/Timeline';
+import { countAt, eightCountDuration, nearestBeatIndex } from '../core/beats';
+import { fmtTime } from '../core/format';
+import { toAnalysisJSON } from '../core/io';
+import { memberName, visibleMembers } from '../core/members';
+import { leadIds, nextPart, partAt, partShort, TYPE_LABEL } from '../core/parts';
+import { makeStageMapper } from '../core/stage';
+import { footPoint, TrackResolver } from '../core/tracks';
+import type { Member, ProjectRecord } from '../core/types';
+import { DemoClock, VideoClock } from '../player/clock';
+import { PlayerEngine, RATES } from '../player/engine';
+import { Camera, cropView, drawBoxes, drawFrame, drawMinimap, fitCanvas, fitContain, type MiniPoint, type Overlay } from '../player/render';
+
+type Update = (fn: (r: ProjectRecord) => ProjectRecord) => void;
+
+function useMedia(q: string): boolean {
+  const [m, setM] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(q);
+    const on = () => setM(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, [q]);
+  return m;
+}
+
+export function PlayerScreen({
+  record,
+  update,
+  videoUrl,
+  attachVideo,
+}: {
+  record: ProjectRecord;
+  update: Update;
+  videoUrl: string | null;
+  attachVideo: (f: File) => Promise<void>;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [engine, setEngine] = useState<PlayerEngine | null>(null);
+  const [videoReady, setVideoReady] = useState(false);
+  const duration = record.analysis.project.video.duration;
+
+  useEffect(() => {
+    let e: PlayerEngine | null = null;
+    if (record.isDemo) {
+      e = new PlayerEngine(new DemoClock(duration), record.analysis, record.myTrackId, { metronome: true });
+    } else if (videoUrl && videoRef.current && videoReady) {
+      e = new PlayerEngine(new VideoClock(videoRef.current), record.analysis, record.myTrackId, { metronome: false });
+    }
+    setEngine(e);
+    return () => e?.dispose();
+    // 엔진은 영상이 바뀔 때만 새로 만든다. 분석 데이터 변경은 아래 effect에서 전달
+  }, [record.isDemo, videoUrl, videoReady, duration]);
+
+  useEffect(() => {
+    engine?.setAnalysis(record.analysis, record.myTrackId);
+  }, [engine, record.analysis, record.myTrackId]);
+
+  const needsVideo = !record.isDemo && !videoUrl;
+
+  return (
+    <>
+      {!record.isDemo && videoUrl && (
+        <video
+          ref={videoRef}
+          className="hidden-video"
+          src={videoUrl}
+          playsInline
+          preload="auto"
+          onLoadedData={() => setVideoReady(true)}
+          onError={() => setVideoReady(false)}
+        />
+      )}
+      {needsVideo ? (
+        <div className="page center-msg">
+          <h2>영상 파일을 연결해주세요</h2>
+          <p className="muted">이 기기에 저장된 영상이 없어요. 분석에 쓴 것과 같은 영상 파일을 골라주세요.</p>
+          <input type="file" accept="video/*" onChange={(e) => e.target.files?.[0] && void attachVideo(e.target.files[0])} />
+          <button className="btn ghost" onClick={() => go('/')}>
+            처음으로
+          </button>
+        </div>
+      ) : engine ? (
+        <PlayerInner engine={engine} record={record} update={update} />
+      ) : (
+        <div className="center-msg">영상 준비 중…</div>
+      )}
+    </>
+  );
+}
+
+function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record: ProjectRecord; update: Update }) {
+  const snap = useSyncExternalStore(engine.subscribe, engine.getSnapshot);
+  const { settings: s, time, playing } = snap;
+  const a = record.analysis;
+  const W = a.project.video.width;
+  const H = a.project.video.height;
+  const duration = engine.clock.duration || a.project.video.duration;
+  const wide = useMedia('(min-width: 900px) and (orientation: landscape)');
+
+  const members = useMemo(() => visibleMembers(a), [a]);
+  const byId = useMemo(() => new Map(a.members.map((m) => [m.trackId, m])), [a.members]);
+  const resolver = useMemo(() => new TrackResolver(a), [a]);
+  const mapper = useMemo(() => makeStageMapper(a.stage, W, H), [a.stage, W, H]);
+  const hasTracks = members.length > 0;
+
+  // 가로(거울 앞 모드)에서는 클로즈업 대상이 필요하므로 "전체"면 내 멤버 → 첫 멤버
+  const followId = s.selected ?? (wide ? (record.myTrackId ?? members[0]?.trackId ?? null) : null);
+
+  const stageRef = useRef<HTMLCanvasElement>(null);
+  const closeRef = useRef<HTMLCanvasElement>(null);
+  const miniRef = useRef<HTMLCanvasElement>(null);
+  const countRef = useRef<HTMLDivElement>(null);
+  const nextCountRef = useRef<HTMLDivElement>(null);
+  const stageCam = useRef(new Camera());
+  const closeCam = useRef(new Camera());
+
+  // 그리기에 필요한 최신 값 (rAF 루프에서 읽음)
+  const live = useRef({ s, members, resolver, mapper, followId, wide, a });
+  live.current = { s, members, resolver, mapper, followId, wide, a };
+
+  useEffect(() => {
+    stageCam.current.reset();
+  }, [s.selected, wide]);
+  useEffect(() => {
+    closeCam.current.reset();
+  }, [followId]);
+
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    const videoEl = engine.clock instanceof VideoClock ? (document.querySelector('video.hidden-video') as HTMLVideoElement | null) : null;
+    const stopFrame = engine.clock.onFrame(() => engine.tick());
+
+    const overlaysAt = (t: number, focus: number | null): Overlay[] => {
+      const L = live.current;
+      const out: Overlay[] = [];
+      for (const m of L.members) {
+        const box = L.resolver.box(m.trackId, t);
+        if (!box) continue;
+        out.push({
+          id: m.trackId,
+          name: memberName(m),
+          color: m.color,
+          box,
+          emphasis: focus === null ? 'normal' : focus === m.trackId ? 'focus' : 'dim',
+        });
+      }
+      return out;
+    };
+
+    const frame = (now: number) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      const t = engine.tick();
+      const L = live.current;
+      const src = videoEl ? ({ kind: 'video', el: videoEl } as const) : ({ kind: 'demo', t } as const);
+
+      // 메인 무대
+      const sc = stageRef.current && fitCanvas(stageRef.current);
+      if (sc) {
+        const cropId = L.wide ? null : L.s.selected;
+        let view = fitContain(sc.cw, sc.ch, W, H, L.s.mirror);
+        if (cropId !== null) {
+          const b = L.resolver.box(cropId, t);
+          const cam = stageCam.current.update(b ? stageCam.current.target(b, sc.cw, sc.ch, W, H) : null, dt);
+          if (cam) view = cropView(sc.cw, sc.ch, cam, L.s.mirror);
+        }
+        drawFrame(sc.ctx, view, src, W, H);
+        drawBoxes(sc.ctx, view, overlaysAt(t, L.s.selected), { labels: true });
+      }
+
+      // 클로즈업 (가로)
+      const cc = closeRef.current && fitCanvas(closeRef.current);
+      if (cc) {
+        const id = L.followId;
+        const b = id !== null ? L.resolver.box(id, t) : null;
+        const cam = closeCam.current.update(b ? closeCam.current.target(b, cc.cw, cc.ch, W, H, 1.25) : null, dt);
+        const view = cam ? cropView(cc.cw, cc.ch, cam, L.s.mirror) : fitContain(cc.cw, cc.ch, W, H, L.s.mirror);
+        drawFrame(cc.ctx, view, src, W, H);
+      }
+
+      // 동선 미니맵
+      const mc = miniRef.current && fitCanvas(miniRef.current);
+      if (mc) {
+        const ahead = eightCountDuration(L.a.beats);
+        const pts: MiniPoint[] = [];
+        const focus = L.followId ?? L.s.selected;
+        for (const m of L.members) {
+          const b = L.resolver.box(m.trackId, t);
+          if (!b) continue;
+          const [u, v] = L.mapper(...footPoint(b));
+          const nb = L.resolver.box(m.trackId, Math.min(duration, t + ahead));
+          const next = nb ? L.mapper(...footPoint(nb)) : undefined;
+          const tail: [number, number][] = [];
+          for (let k = 2; k >= 0; k -= 0.25) {
+            const pb = L.resolver.box(m.trackId, t - k);
+            if (pb) tail.push(L.mapper(...footPoint(pb)));
+          }
+          const isFocus = focus === m.trackId;
+          pts.push({ id: m.trackId, color: m.color, u, v, next: focus === null || isFocus ? next : undefined, tail, focus: isFocus });
+        }
+        drawMinimap(mc.ctx, mc.cw, mc.ch, pts, L.s.mirror);
+      }
+
+      // 카운트 (DOM 직접 갱신)
+      const c = countAt(L.a.beats, t);
+      if (countRef.current) {
+        const txt = c === null ? '' : String(c);
+        if (countRef.current.textContent !== txt) countRef.current.textContent = txt;
+      }
+      if (nextCountRef.current) {
+        const txt = c === null ? '' : [1, 2, 3].map((k) => ((c - 1 + k) % 8) + 1).join(L.wide ? ' ' : ' · ');
+        if (nextCountRef.current.textContent !== txt) nextCountRef.current.textContent = txt;
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      stopFrame();
+    };
+  }, [engine, W, H, duration]);
+
+  // 거울 앞 모드: 화면 꺼짐 방지
+  useEffect(() => {
+    if (!wide || !('wakeLock' in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let alive = true;
+    const req = async () => {
+      try {
+        lock = await navigator.wakeLock.request('screen');
+      } catch {
+        /* 배터리 절약 모드 등 */
+      }
+    };
+    const onVis = () => document.visibilityState === 'visible' && alive && void req();
+    void req();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      alive = false;
+      document.removeEventListener('visibilitychange', onVis);
+      void lock?.release();
+    };
+  }, [wide]);
+
+  // PC 키보드 단축키
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.key === ' ') {
+        e.preventDefault();
+        void engine.togglePlay();
+      } else if (e.key === 'ArrowLeft') engine.nudge(-2);
+      else if (e.key === 'ArrowRight') engine.nudge(2);
+      else if (e.key === ',') engine.counts(-8);
+      else if (e.key === '.') engine.counts(8);
+      else if (e.key === 'm' || e.key === 'M') engine.toggleMirror();
+      else if (e.key === 'l' || e.key === 'L') engine.toggleLoop();
+      else if (e.key === '[' || e.key === ']') {
+        const i = RATES.indexOf(engine.settings.rate);
+        const n = RATES[Math.max(0, Math.min(RATES.length - 1, i + (e.key === ']' ? 1 : -1)))];
+        engine.setRate(n);
+      }
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [engine]);
+
+  // 토스트
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!snap.toast) return;
+    setToast(snap.toast.msg);
+    const h = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(h);
+  }, [snap.toast]);
+
+  const part = partAt(a.parts, time);
+  const next = nextPart(a.parts, time);
+  const loopPart = s.loop ? partAt(a.parts, s.loop.a + 0.01) : null;
+
+  function calibrateOne() {
+    const beats = a.beats;
+    if (!beats) {
+      engine.toast('박자 정보가 없어요. 멤버 지정 화면에서 BPM을 넣어주세요.');
+      return;
+    }
+    const i = nearestBeatIndex(beats.times, engine.clock.currentTime());
+    if (i < 0) return;
+    update((r) => ({ ...r, analysis: { ...r.analysis, beats: { ...beats, countOneAt: beats.times[i] } } }));
+    engine.toast('지금 박자를 1로 맞췄어요.');
+  }
+
+  async function share() {
+    const json = JSON.stringify(toAnalysisJSON(a));
+    const name = `${a.project.title.replace(/[\\/:*?"<>|]/g, '_')}.mirrorstep.json`;
+    const file = new File([json], name, { type: 'application/json' });
+    try {
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: a.project.title });
+        return;
+      }
+    } catch {
+      /* 공유 취소 → 다운로드로 */
+    }
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    URL.revokeObjectURL(url);
+    engine.toast('분석 파일을 내보냈어요. 영상은 포함되지 않아요.');
+  }
+
+  function saveLoop() {
+    if (!s.loop) return;
+    const name = prompt('구간 이름', loopPart ? partShort(loopPart, byId) : `구간 ${a.loops.length + 1}`);
+    if (!name) return;
+    update((r) => ({ ...r, analysis: { ...r.analysis, loops: [...r.analysis.loops, { name, start: s.loop!.a, end: s.loop!.b }] } }));
+  }
+
+  const loopSaved = !!s.loop && a.loops.some((l) => Math.abs(l.start - s.loop!.a) < 0.05 && Math.abs(l.end - s.loop!.b) < 0.05);
+  const nowPartLabel = part ? (part.type === 'all' ? partShort(part, byId) : `${partShort(part, byId)}`) : null;
+  const myName = record.myTrackId !== undefined ? memberName(byId.get(record.myTrackId), record.myTrackId) : null;
+  const legendMember = (s.selected ?? record.myTrackId) !== undefined && (s.selected ?? record.myTrackId) !== null ? byId.get((s.selected ?? record.myTrackId)!) : undefined;
+
+  const timeline = (
+    <Timeline
+      parts={a.parts}
+      duration={duration}
+      time={time}
+      loop={s.loop}
+      loopOn={s.loopOn}
+      byId={byId}
+      focusId={s.selected ?? record.myTrackId ?? null}
+      onSeek={(t) => engine.seek(t)}
+      onRange={(x, y) => engine.setLoop(x, y)}
+    />
+  );
+
+  const subtitle = `${record.analyzed ? `${members.length}인 · ` : ''}${fmtTime(duration)} · ${record.analyzed ? '분석 완료' : '영상만'}`;
+  const back = () => go(`/p/${record.id}/setup`);
+
+  const toastEl = toast && (
+    <div className="toast" role="status">
+      {toast}
+    </div>
+  );
+
+  if (wide) {
+    const follow: Member | undefined = followId !== null ? byId.get(followId) : undefined;
+    const closeCaption = (() => {
+      if (!follow) return '';
+      let now = '';
+      if (part) {
+        if (part.type === 'all') now = '지금 전원 파트';
+        else if (part.trackIds.includes(follow.trackId)) now = `지금 ${TYPE_LABEL[part.type]} 파트`;
+        else now = `지금 ${partShort(part, byId)} 파트`;
+      }
+      const nx = next ? `다음: ${partShort(next, byId)} (${fmtTime(next.start)})` : '';
+      return [now, nx].filter(Boolean).join(' · ');
+    })();
+    return (
+      <div className="wide">
+        <header className="wide-head">
+          <button className="icon-btn" onClick={back} aria-label="멤버·파트 화면으로">
+            <IconBack />
+          </button>
+          <h1 className="wide-title">{a.project.title}</h1>
+          <span className="muted small">거울 앞 모드 · 화면이 꺼지지 않아요</span>
+          <div className="grow" />
+          <button className={`toggle${s.mirror ? ' on' : ''}`} onClick={() => engine.toggleMirror()} aria-pressed={s.mirror}>
+            거울모드 {s.mirror ? '켬' : '끔'}
+          </button>
+          <button className={`toggle${s.voice ? ' on' : ''}`} onClick={() => engine.toggleVoice()} aria-pressed={s.voice}>
+            음성 카운트 {s.voice ? '켬' : '끔'}
+          </button>
+          <button className="icon-btn" onClick={share} aria-label="분석 파일 공유">
+            <IconShare />
+          </button>
+        </header>
+        <div className="wide-body">
+          <section className="panel stage-panel">
+            <canvas ref={stageRef} className="stage-canvas" />
+            <div className="badge dark tl">전체 무대 · {s.rate}x</div>
+            <button className="count-box wide-count" onClick={calibrateOne} title="누르면 지금 박을 1로 맞춰요">
+              <div ref={countRef} className="count-big" />
+              <div ref={nextCountRef} className="count-next" />
+            </button>
+          </section>
+          <aside className="wide-side">
+            <section className="panel close-panel" style={{ borderColor: follow?.color ?? 'transparent' }}>
+              {hasTracks ? (
+                <>
+                  <canvas ref={closeRef} className="stage-canvas" />
+                  <label className="follow-badge" style={{ background: follow?.color }}>
+                    <select value={followId ?? ''} onChange={(e) => engine.select(e.target.value === '' ? null : Number(e.target.value))} aria-label="따라갈 멤버">
+                      {members.map((m) => (
+                        <option key={m.trackId} value={m.trackId}>
+                          {memberName(m)} 따라가기
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="close-caption small">{closeCaption}</div>
+                </>
+              ) : (
+                <div className="center-msg small muted">분석 데이터가 없어 멤버 클로즈업을 쓸 수 없어요.</div>
+              )}
+            </section>
+            <section className="panel mini-panel">
+              <div className="panel-title">동선 · 위에서 본 무대</div>
+              {hasTracks ? <canvas ref={miniRef} className="mini-canvas" /> : <div className="muted small">분석 데이터가 필요해요.</div>}
+              <div className="muted tiny">객석 쪽 ↓ · 점선 = 다음 8카운트 이동{s.mirror ? ' · 거울 기준' : ''}</div>
+            </section>
+          </aside>
+        </div>
+        <footer className="wide-foot">
+          <button className="play-btn" onClick={() => void engine.togglePlay()} aria-label={playing ? '일시정지' : '재생'}>
+            {playing ? <IconPause size={26} /> : <IconPlay size={26} />}
+          </button>
+          <div className="row gap-s">
+            <button className="round-btn s" onClick={() => engine.counts(-8)}>
+              -8
+            </button>
+            <button className="round-btn s" onClick={() => engine.counts(8)}>
+              +8
+            </button>
+          </div>
+          <div className="wide-tl">
+            <div className="tl-labels small">
+              <span>{fmtTime(time)}</span>
+              <span className="tl-mid">
+                {s.loopOn && s.loop
+                  ? `${loopPart ? partShort(loopPart, byId) + ' ' : ''}${fmtTime(s.loop.a)}–${fmtTime(s.loop.b)} 반복 중 (${s.loopCount}회째)`
+                  : s.myPartOnly
+                    ? `${myName} 파트만 재생 중`
+                    : (nowPartLabel ?? '')}
+              </span>
+              <span>{fmtTime(duration)}</span>
+            </div>
+            {timeline}
+          </div>
+          <div className="row gap-s">
+            {RATES.map((r) => (
+              <button key={r} className={`rate-btn s${s.rate === r ? ' on' : ''}`} onClick={() => engine.setRate(r)}>
+                {r}x
+              </button>
+            ))}
+          </div>
+          <div className="row gap-s">
+            <button className={`mini-toggle${s.loopOn ? ' on' : ''}`} onClick={() => engine.toggleLoop()} aria-pressed={s.loopOn} title="A-B 반복">
+              <IconRepeat size={18} />
+            </button>
+            <button className={`mini-toggle${s.myPartOnly ? ' on' : ''}`} onClick={() => engine.toggleMyPart()} aria-pressed={s.myPartOnly} title="내 파트만">
+              <IconMusic size={18} />
+            </button>
+          </div>
+        </footer>
+        {toastEl}
+      </div>
+    );
+  }
+
+  // ───── 폰 세로 ─────
+  const leads = part ? leadIds(part) : [];
+  return (
+    <div className="phone">
+      <header className="phone-head">
+        <button className="icon-btn" onClick={back} aria-label="멤버·파트 화면으로">
+          <IconBack />
+        </button>
+        <div className="phone-title">
+          <h1>{a.project.title}</h1>
+          <div className="muted small">{subtitle}</div>
+        </div>
+        <button className="icon-btn" onClick={share} aria-label="분석 파일 공유">
+          <IconShare />
+        </button>
+      </header>
+
+      <section className="phone-stage">
+        <canvas ref={stageRef} className="stage-canvas" />
+        <div className="stage-badges">
+          {s.mirror && <span className="badge lime">거울모드</span>}
+          <span className="badge dark">{s.rate}x</span>
+        </div>
+        <button className="count-box" onClick={calibrateOne} title="누르면 지금 박을 1로 맞춰요" aria-label="카운트 (누르면 지금 박을 1로)">
+          <div ref={countRef} className="count-big" />
+          <div ref={nextCountRef} className="count-next" />
+        </button>
+        {part && (
+          <div className="now-part">
+            지금 파트:{' '}
+            {part.type === 'all' ? (
+              <b>{partShort(part, byId)}</b>
+            ) : (
+              <>
+                {leads.map((id, i) => (
+                  <b key={id} style={{ color: byId.get(id)?.color }}>
+                    {i > 0 ? '·' : ''}
+                    {memberName(byId.get(id), id)}
+                  </b>
+                ))}{' '}
+                {TYPE_LABEL[part.type]}
+              </>
+            )}
+          </div>
+        )}
+      </section>
+
+      <div className="phone-body">
+        {s.showMinimap && hasTracks && (
+          <section className="panel mini-panel inline">
+            <div className="panel-title">동선 · 위에서 본 무대</div>
+            <canvas ref={miniRef} className="mini-canvas" />
+            <div className="muted tiny">객석 쪽 ↓ · 점선 = 다음 8카운트 이동{s.mirror ? ' · 거울 기준' : ''}</div>
+          </section>
+        )}
+
+        {hasTracks && (
+          <>
+            <div className="label">누구를 볼까요?</div>
+            <div className="chips" role="radiogroup" aria-label="볼 멤버">
+              <button role="radio" aria-checked={s.selected === null} className={`chip${s.selected === null ? ' on all' : ''}`} onClick={() => engine.select(null)}>
+                전체
+              </button>
+              {members.map((m) => {
+                const on = s.selected === m.trackId;
+                return (
+                  <button
+                    key={m.trackId}
+                    role="radio"
+                    aria-checked={on}
+                    className={`chip${on ? ' on' : ''}`}
+                    style={on ? { background: m.color, borderColor: m.color } : { borderColor: m.color }}
+                    onClick={() => engine.select(m.trackId)}
+                  >
+                    {memberName(m)}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        <div className="tl-labels small">
+          <span>{fmtTime(time)}</span>
+          <span className="tl-mid">
+            {s.loopOn && s.loop ? `A ${fmtTime(s.loop.a)} – B ${fmtTime(s.loop.b)} 반복 중` : s.myPartOnly ? `${myName} 파트만 재생 중` : (nowPartLabel ?? '')}
+          </span>
+          <span>{fmtTime(duration)}</span>
+        </div>
+        {timeline}
+        <div className="legend small">
+          {a.parts.length > 0 && (
+            <span>
+              <i style={{ background: '#5b6068' }} />
+              전원 안무
+            </span>
+          )}
+          {legendMember && (
+            <span>
+              <i style={{ background: legendMember.color }} />
+              {memberName(legendMember)} 파트
+            </span>
+          )}
+          <span className="lime-text">
+            <i className="outline" />
+            반복 구간
+          </span>
+          <span className="muted">끌어서 구간 지정</span>
+        </div>
+
+        {(a.loops.length > 0 || (s.loopOn && !loopSaved)) && (
+          <div className="loops">
+            {a.loops.map((l, i) => {
+              const on = s.loopOn && s.loop && Math.abs(s.loop.a - l.start) < 0.05 && Math.abs(s.loop.b - l.end) < 0.05;
+              return (
+                <span key={i} className={`loop-chip${on ? ' on' : ''}`}>
+                  <button onClick={() => engine.setLoop(l.start, l.end)}>
+                    {l.name} <span className="muted">{fmtTime(l.start)}–{fmtTime(l.end)}</span>
+                  </button>
+                  <button
+                    className="x"
+                    aria-label={`${l.name} 삭제`}
+                    onClick={() => update((r) => ({ ...r, analysis: { ...r.analysis, loops: r.analysis.loops.filter((_, j) => j !== i) } }))}
+                  >
+                    ×
+                  </button>
+                </span>
+              );
+            })}
+            {s.loopOn && !loopSaved && (
+              <button className="loop-chip add" onClick={saveLoop}>
+                + 지금 구간 저장
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="label">속도</div>
+        <div className="rates">
+          {RATES.map((r) => (
+            <button key={r} className={`rate-btn${s.rate === r ? ' on' : ''}`} onClick={() => engine.setRate(r)}>
+              {r}x
+            </button>
+          ))}
+        </div>
+
+        <div className="tools">
+          <button className={`tool${s.mirror ? ' on' : ''}`} onClick={() => engine.toggleMirror()} aria-pressed={s.mirror}>
+            <IconMirror />
+            거울
+          </button>
+          <button className={`tool${s.loopOn ? ' on' : ''}`} onClick={() => engine.toggleLoop()} aria-pressed={s.loopOn}>
+            <IconRepeat />
+            A-B 반복
+          </button>
+          <button className={`tool${s.myPartOnly ? ' on' : ''}`} onClick={() => engine.toggleMyPart()} aria-pressed={s.myPartOnly} disabled={!a.parts.length}>
+            <IconMusic />
+            내 파트만
+          </button>
+          <button className={`tool${s.showMinimap ? ' on' : ''}`} onClick={() => engine.toggleMinimap()} aria-pressed={s.showMinimap} disabled={!hasTracks}>
+            <IconRoute />
+            동선
+          </button>
+        </div>
+
+        <div className="transport">
+          <button className="round-btn" onClick={() => engine.nudge(-2)} aria-label="2초 뒤로">
+            -2s
+          </button>
+          <button className="round-btn" onClick={() => engine.counts(-8)} aria-label="8카운트 뒤로">
+            -8
+          </button>
+          <button className="play-btn big" onClick={() => void engine.togglePlay()} aria-label={playing ? '일시정지' : '재생'}>
+            {playing ? <IconPause size={34} /> : <IconPlay size={34} />}
+          </button>
+          <button className="round-btn" onClick={() => engine.counts(8)} aria-label="8카운트 앞으로">
+            +8
+          </button>
+          <button className="round-btn" onClick={() => engine.nudge(2)} aria-label="2초 앞으로">
+            +2s
+          </button>
+        </div>
+        <button className={`voice-line small${s.voice ? ' on' : ''}`} onClick={() => engine.toggleVoice()}>
+          음성 카운트 {s.voice ? '켬' : '끔'}
+        </button>
+      </div>
+      {toastEl}
+    </div>
+  );
+}

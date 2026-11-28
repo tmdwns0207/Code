@@ -30,7 +30,7 @@ describe('tracker', () => {
     expect(Object.keys(tr.result(0.2))).toEqual(['1']);
   });
 
-  it('3초 넘게 사라지면 새 ID, 1초 미만 잡힌 오검출은 버린다', () => {
+  it('4초 사라졌다 같은 자리에 돌아오면 같은 ID, 1초 미만 잡힌 오검출은 버린다', () => {
     const tr = new Tracker();
     for (let k = 0; k <= 60; k++) {
       const t = k * 0.2;
@@ -39,7 +39,7 @@ describe('tracker', () => {
       if (k === 20 || k === 21) dets.push(person(1500, 100, 200));
       tr.update(t, dets);
     }
-    expect(Object.keys(tr.result(0.2))).toHaveLength(2);
+    expect(Object.keys(tr.result(0.2))).toHaveLength(1);
   });
 
   it('5Hz 샘플에서 한 프레임을 놓쳐도 박스가 이어진다', () => {
@@ -58,7 +58,7 @@ describe('재식별(색·위치로 잇기)', () => {
     return f;
   };
   it('5초 가려졌다 다른 자리에서 나온 같은 색 사람을 잇고, 다른 색 사람과는 잇지 않는다', () => {
-    const tr = new Tracker();
+    const tr = new Tracker({ expectedMembers: 3 });
     for (let k = 0; k <= 100; k++) {
       const t = k * 0.2;
       const dets: Detection[] = [];
@@ -70,7 +70,7 @@ describe('재식별(색·위치로 잇기)', () => {
       if (t < 6) dets.push({ ...person(1500, 300, 400), feat: feat(4) });
       tr.update(t, dets);
     }
-    const r = tr.result(0.2, 3);
+    const r = tr.result(0.2);
     const ids = Object.keys(r);
     expect(ids).toHaveLength(3);
     const red = Object.values(r).find((s) => s[0][1] < 200)!;

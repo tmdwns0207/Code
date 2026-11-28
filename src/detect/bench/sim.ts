@@ -1,0 +1,263 @@
+// 추적 정확도 평가용 시뮬레이션 (실제 영상 없이 추적기를 비교하기 위함)
+// 데모의 5인 동선(교차·대형 변경 포함)을 정답으로 두고, 실제 검출기에서 생기는 문제를 섞는다:
+// - 겹치면 뒤쪽 사람은 가려져 놓치거나(신뢰도↓) 박스가 잘림
+// - 무작위 누락, 박스 흔들림, 오검출
+// - 비슷한 의상(색 특징이 서로 가까움), 겹칠 때 색이 섞임
+// - 빠른 스텝(0.4초 안에 옆으로 크게 이동)
+// - 카메라 컷(확대 화면으로 바뀌었다 돌아옴)
+
+import { demoTruthBox } from '../../core/demo';
+import type { Box, TrackSample } from '../../core/types';
+import { FEAT_LEN, normalize } from '../appearance';
+
+export interface SimDetection {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  score: number;
+  feat: Float32Array;
+  /** 정답 멤버(오검출은 0) */
+  gt: number;
+}
+
+export interface SimFrame {
+  t: number;
+  dets: SimDetection[];
+  cut: boolean;
+  truth: { id: number; box: Box }[];
+}
+
+export interface Scenario {
+  name: string;
+  members: number[];
+  from: number;
+  to: number;
+  step: number;
+  /** 의상 비슷한 정도 0(모두 다름)~1(거의 같음) */
+  similarOutfits: number;
+  missRate: number;
+  jitter: number;
+  falsePositives: number;
+  fastSteps: boolean;
+  cuts: { from: number; to: number; zoom: number; cx: number; cy: number }[];
+  seed: number;
+}
+
+export const SCENARIOS: Scenario[] = [
+  { name: '기본(고정캠)', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.3, missRate: 0.05, jitter: 0.02, falsePositives: 0.01, fastSteps: true, cuts: [], seed: 1 },
+  { name: '비슷한 의상', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.8, missRate: 0.05, jitter: 0.02, falsePositives: 0.01, fastSteps: true, cuts: [], seed: 2 },
+  {
+    name: '카메라 컷',
+    members: [1, 2, 3, 4, 5],
+    from: 0,
+    to: 192,
+    step: 0.2,
+    similarOutfits: 0.4,
+    missRate: 0.05,
+    jitter: 0.02,
+    falsePositives: 0.01,
+    fastSteps: true,
+    cuts: [
+      { from: 30, to: 40, zoom: 1.8, cx: 960, cy: 650 },
+      { from: 95, to: 104, zoom: 1.5, cx: 700, cy: 600 },
+      { from: 140, to: 150, zoom: 1.6, cx: 1200, cy: 640 },
+    ],
+    seed: 3,
+  },
+  { name: '나쁜 조건', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.7, missRate: 0.12, jitter: 0.04, falsePositives: 0.03, fastSteps: true, cuts: [{ from: 60, to: 70, zoom: 1.7, cx: 900, cy: 640 }], seed: 4 },
+];
+
+function prng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let x = Math.imul(a ^ (a >>> 15), 1 | a);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function gauss(r: () => number) {
+  return Math.sqrt(-2 * Math.log(Math.max(1e-9, r()))) * Math.cos(2 * Math.PI * r());
+}
+
+function overlapFrac(back: Box, front: Box): number {
+  const x1 = Math.max(back.x, front.x);
+  const y1 = Math.max(back.y, front.y);
+  const x2 = Math.min(back.x + back.w, front.x + front.w);
+  const y2 = Math.min(back.y + back.h, front.y + front.h);
+  return (Math.max(0, x2 - x1) * Math.max(0, y2 - y1)) / (back.w * back.h);
+}
+
+const W = 1920;
+const H = 1080;
+
+export function simulate(sc: Scenario): SimFrame[] {
+  const r = prng(sc.seed);
+  // 멤버별 의상 색: 공통 색(검정 계열)과 개인 색을 섞는다
+  const common = normalize(Float32Array.from({ length: FEAT_LEN }, (_, i) => (i === 12 ? 0.6 : i === 13 ? 0.3 : 0.01)));
+  const base = new Map<number, Float32Array>();
+  for (const m of sc.members) {
+    const own = new Float32Array(FEAT_LEN);
+    own[(m * 5) % 12] = 0.7;
+    own[(m * 5 + 1) % 12] = 0.3;
+    normalize(own);
+    base.set(m, normalize(own.map((v, i) => v * (1 - sc.similarOutfits) + common[i] * sc.similarOutfits)));
+  }
+  // 빠른 스텝: 멤버마다 무작위 시점에 0.4초 동안 옆으로 이동했다 돌아옴
+  const steps = new Map<number, { t: number; dx: number }[]>();
+  for (const m of sc.members) {
+    const list: { t: number; dx: number }[] = [];
+    if (sc.fastSteps) for (let t = sc.from + 2; t < sc.to; t += 3 + r() * 6) list.push({ t, dx: (r() < 0.5 ? -1 : 1) * (0.25 + r() * 0.25) });
+    steps.set(m, list);
+  }
+  const truthAt = (m: number, t: number): Box => {
+    const b = demoTruthBox(m, t);
+    let dx = 0;
+    for (const s of steps.get(m)!) {
+      const u = (t - s.t) / 0.8;
+      if (u > 0 && u < 1) dx += Math.sin(Math.PI * u) * s.dx * b.h;
+    }
+    return { ...b, x: b.x + dx };
+  };
+
+  const frames: SimFrame[] = [];
+  let prevCut = -1;
+  for (let t = sc.from; t <= sc.to + 1e-9; t = Math.round((t + sc.step) * 1000) / 1000) {
+    const cutIdx = sc.cuts.findIndex((c) => t >= c.from && t < c.to);
+    const cut = cutIdx !== prevCut;
+    prevCut = cutIdx;
+    const cam = cutIdx >= 0 ? sc.cuts[cutIdx] : null;
+    const view = (b: Box): Box => {
+      if (!cam) return b;
+      return { x: (b.x - cam.cx) * cam.zoom + W / 2, y: (b.y - cam.cy) * cam.zoom + H / 2, w: b.w * cam.zoom, h: b.h * cam.zoom, conf: b.conf };
+    };
+    const truth = sc.members.map((id) => ({ id, box: view(truthAt(id, t)) }));
+    // 앞(발이 아래)에 있는 사람이 뒤 사람을 가린다
+    const order = [...truth].sort((a, b) => b.box.y + b.box.h - (a.box.y + a.box.h));
+    const dets: SimDetection[] = [];
+    order.forEach((p, i) => {
+      const b = p.box;
+      if (b.x + b.w < 0 || b.x > W || b.y > H || b.y + b.h < 0) return;
+      let occ = 0;
+      let occluder: number | null = null;
+      for (let j = 0; j < i; j++) {
+        const f = overlapFrac(b, order[j].box);
+        if (f > occ) {
+          occ = f;
+          occluder = order[j].id;
+        }
+      }
+      if (occ > 0.65 || r() < sc.missRate) return;
+      let score = 0.6 + r() * 0.35;
+      let box = { ...b };
+      if (occ > 0.3) {
+        score = 0.12 + r() * 0.25;
+        // 가려진 쪽은 보이는 부분만 박스로 잡힌다
+        const ob = order.find((q) => q.id === occluder)!.box;
+        if (ob.x + ob.w / 2 > b.x + b.w / 2) box.w = Math.max(b.w * 0.4, ob.x - b.x);
+        else {
+          const nx = Math.min(b.x + b.w * 0.6, ob.x + ob.w);
+          box.w = b.x + b.w - nx;
+          box.x = nx;
+        }
+      }
+      const j = sc.jitter * b.h;
+      box = { x: box.x + gauss(r) * j, y: box.y + gauss(r) * j, w: box.w * (1 + gauss(r) * sc.jitter), h: box.h * (1 + gauss(r) * sc.jitter), conf: score };
+      // 색: 개인 색 + 잡음, 겹치면 앞사람 색이 섞인다
+      const f = new Float32Array(base.get(p.id)!);
+      if (occluder !== null && occ > 0.1) {
+        const of = base.get(occluder)!;
+        for (let k = 0; k < FEAT_LEN; k++) f[k] = f[k] * (1 - occ) + of[k] * occ;
+      }
+      for (let k = 0; k < FEAT_LEN; k++) f[k] = Math.max(0, f[k] + gauss(r) * 0.04);
+      dets.push({ ...box, score, feat: normalize(f), gt: p.id });
+    });
+    if (r() < sc.falsePositives * 10) {
+      const h = 150 + r() * 250;
+      const f = normalize(Float32Array.from({ length: FEAT_LEN }, () => r()));
+      dets.push({ x: r() * (W - 100), y: r() * (H - h), w: h * 0.4, h, score: 0.3 + r() * 0.4, feat: f, gt: 0 });
+    }
+    frames.push({ t, dets, cut, truth });
+  }
+  return frames;
+}
+
+export interface Metrics {
+  /** 정답 멤버마다 가장 오래 맡은 출력 ID로 연결한 뒤, 그 ID가 실제로 그 멤버를 따라간 시간 비율 */
+  correctFollow: number;
+  /** 정답 멤버의 출력 ID가 바뀐 횟수 */
+  idSwitches: number;
+  /** 1초 이상 보인 출력 ID 개수 (멤버 수에 가까울수록 좋음) */
+  ids: number;
+}
+
+function iouBox(a: Box, b: { x: number; y: number; w: number; h: number }) {
+  const x1 = Math.max(a.x, b.x);
+  const y1 = Math.max(a.y, b.y);
+  const x2 = Math.min(a.x + a.w, b.x + b.w);
+  const y2 = Math.min(a.y + a.h, b.y + b.h);
+  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  return inter / (a.w * a.h + b.w * b.h - inter);
+}
+
+export function evaluate(frames: SimFrame[], out: Record<string, TrackSample[]>): Metrics {
+  // 프레임별로 출력 샘플을 정답 멤버에 짝짓는다 (IoU가 가장 큰 정답)
+  const byT = new Map<number, { oid: string; s: TrackSample }[]>();
+  for (const [oid, ss] of Object.entries(out)) {
+    for (const s of ss) {
+      const k = Math.round(s[0] * 100);
+      (byT.get(k) ?? byT.set(k, []).get(k)!).push({ oid, s });
+    }
+  }
+  const seq = new Map<number, (string | null)[]>();
+  const counts = new Map<number, Map<string, number>>();
+  let visibleTotal = 0;
+  for (const f of frames) {
+    const items = byT.get(Math.round(f.t * 100)) ?? [];
+    const detected = new Set(f.dets.map((d) => d.gt));
+    for (const tr of f.truth) {
+      if (!detected.has(tr.id)) continue; // 검출 자체가 없던 순간은 추적기 책임이 아님
+      visibleTotal++;
+      let best: string | null = null;
+      let bestIou = 0.3;
+      for (const it of items) {
+        const v = iouBox(tr.box, { x: it.s[1], y: it.s[2], w: it.s[3], h: it.s[4] });
+        if (v > bestIou) {
+          bestIou = v;
+          best = it.oid;
+        }
+      }
+      (seq.get(tr.id) ?? seq.set(tr.id, []).get(tr.id)!).push(best);
+      if (best) {
+        const c = counts.get(tr.id) ?? counts.set(tr.id, new Map()).get(tr.id)!;
+        c.set(best, (c.get(best) ?? 0) + 1);
+      }
+    }
+  }
+  // 정답 ↔ 출력 ID 1:1 연결 (많이 겹친 쌍부터)
+  const pairs: { gt: number; oid: string; n: number }[] = [];
+  counts.forEach((m, gt) => m.forEach((n, oid) => pairs.push({ gt, oid, n })));
+  pairs.sort((a, b) => b.n - a.n);
+  const usedGt = new Set<number>();
+  const usedO = new Set<string>();
+  let correct = 0;
+  for (const p of pairs) {
+    if (usedGt.has(p.gt) || usedO.has(p.oid)) continue;
+    usedGt.add(p.gt);
+    usedO.add(p.oid);
+    correct += p.n;
+  }
+  let idSwitches = 0;
+  seq.forEach((s) => {
+    let last: string | null = null;
+    for (const o of s) {
+      if (o === null) continue;
+      if (last !== null && o !== last) idSwitches++;
+      last = o;
+    }
+  });
+  const ids = Object.values(out).filter((s) => s.length >= 5).length;
+  return { correctFollow: visibleTotal ? correct / visibleTotal : 0, idSwitches, ids };
+}

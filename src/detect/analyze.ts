@@ -6,9 +6,11 @@
 import type { ObjectDetector } from '@mediapipe/tasks-vision';
 import type { TrackSample } from '../core/types';
 import { colorFeature } from './appearance';
+import { CutDetector, frameSignature } from './scene';
 import { Tracker, type Detection } from './tracker';
 
-export const ANALYZE_STEP = 0.2; // 초 (5Hz)
+export const ANALYZE_STEP = 0.2; // 초 (5Hz). 멤버가 맞닿은 구간은 0.1초로 촘촘하게
+const DENSE_STEP = 0.1;
 const WORK_WIDTH = 640; // 검출·색 특징 계산용 축소 폭
 
 export type Quality = 'fast' | 'accurate';
@@ -201,17 +203,26 @@ export async function analyzeVideo(
   }
   const { det, delegate } = await pickDetector(opts.quality, canvas);
 
-  try {
-    const tracker = new Tracker();
-    const started = performance.now();
-    const total = Math.floor(duration / ANALYZE_STEP) + 1;
-    let lastUi = 0;
+  // 장면 전환 감지용 작은 화면
+  const tiny = document.createElement('canvas');
+  tiny.width = 48;
+  tiny.height = Math.max(8, Math.round((48 * H) / W));
+  const tctx = tiny.getContext('2d', { willReadFrequently: true })!;
+  const cuts = new CutDetector();
 
-    for (let k = 0; k < total; k++) {
+  try {
+    const tracker = new Tracker({ expectedMembers: opts.expectedMembers });
+    const started = performance.now();
+    let lastUi = 0;
+    let frames = 0;
+
+    for (let t = 0; t < duration; ) {
       if (opts.signal.aborted) throw new DOMException('분석을 멈췄어요.', 'AbortError');
-      const t = Math.min(duration - 0.01, k * ANALYZE_STEP);
+      t = Math.min(duration - 0.01, t);
       await seek(video, t);
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      tctx.drawImage(canvas, 0, 0, tiny.width, tiny.height);
+      const cut = cuts.push(frameSignature(tctx.getImageData(0, 0, tiny.width, tiny.height)));
       const res = det.detect(canvas);
       const img = res.detections.length ? ctx.getImageData(0, 0, canvas.width, canvas.height) : null;
       const dets: Detection[] = [];
@@ -227,21 +238,26 @@ export async function analyzeVideo(
           feat: img ? colorFeature(img, b.originX, b.originY, b.width, b.height) : undefined,
         });
       }
-      tracker.update(t, dets);
+      tracker.update(t, dets, { cut });
+      frames++;
 
       const now = performance.now();
-      if (now - lastUi > 150 || k === total - 1) {
+      if (now - lastUi > 150) {
         lastUi = now;
-        const ratio = (k + 1) / total;
+        const ratio = Math.min(1, (t + ANALYZE_STEP) / duration);
         const elapsed = (now - started) / 1000;
         opts.onProgress({ stage: 'detecting', ratio, etaSec: ratio > 0.02 ? (elapsed / ratio) * (1 - ratio) : undefined, people: dets.length });
         // 화면이 멈추지 않게 잠깐 양보
         await new Promise((r) => setTimeout(r, 0));
       }
+      if (t >= duration - 0.011) break;
+      // 0.1초 단위로 맞춰 두어 시각이 어긋나지 않게
+      t = Math.round((t + (tracker.crowded() ? DENSE_STEP : ANALYZE_STEP)) * 10) / 10;
     }
+    if (frames === 0) throw new AnalyzeError('영상에서 프레임을 읽지 못했어요.');
     opts.onProgress({ stage: 'linking', ratio: 1 });
     await new Promise((r) => setTimeout(r, 0));
-    const data = tracker.result(ANALYZE_STEP, opts.expectedMembers);
+    const data = tracker.result(ANALYZE_STEP);
     opts.onProgress({ stage: 'done', ratio: 1 });
     return { data, sampleRate: 1 / ANALYZE_STEP, width: W, height: H, delegate };
   } finally {

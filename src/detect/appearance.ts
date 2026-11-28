@@ -49,3 +49,11 @@ export function featDistance(a: Float32Array | number[], b: Float32Array | numbe
   for (let i = 0; i < a.length; i++) bc += Math.sqrt(a[i] * b[i]);
   return Math.max(0, 1 - bc);
 }
+
+/** 사각형 영역 전체의 색 특징 (포즈로 찾은 몸통 영역용) */
+export function rectFeature(img: ImageData, x: number, y: number, w: number, h: number): Float32Array {
+  // colorFeature는 박스의 가로 20~80%, 세로 15~60%만 보므로, 그 범위가 정확히 이 사각형이 되게 박스를 넓혀 넘긴다
+  const W = w / 0.6;
+  const H = h / 0.45;
+  return colorFeature(img, x - 0.2 * W, y - 0.15 * H, W, H);
+}

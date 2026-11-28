@@ -21,6 +21,8 @@ const MODELS = {
   'person_detector.tflite': `${BASE}/efficientdet_lite2/float16/1/efficientdet_lite2.tflite`,
   // 빠르게: EfficientDet-Lite0 (약 7MB)
   'person_detector_fast.tflite': `${BASE}/efficientdet_lite0/float16/1/efficientdet_lite0.tflite`,
+  // 최고: 여러 명 포즈(관절점) 모델 (약 9MB)
+  'pose_landmarker.task': 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
 };
 for (const [name, url] of Object.entries(MODELS)) {
   const model = join(out, name);

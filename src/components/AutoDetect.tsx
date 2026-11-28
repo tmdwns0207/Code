@@ -89,7 +89,7 @@ export function AutoDetect({ record, update, videoUrl }: { record: ProjectRecord
         <label className="field">
           <span>정확도</span>
           <select id="detect-quality" className="input" value={quality} disabled={running} onChange={(e) => setQuality(e.target.value as Quality)}>
-            {(['accurate', 'fast'] as Quality[]).map((q) => (
+            {(['accurate', 'fast', 'best'] as Quality[]).map((q) => (
               <option key={q} value={q}>
                 {QUALITY_LABEL[q]}
               </option>

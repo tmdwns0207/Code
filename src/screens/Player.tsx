@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { go, routes } from '../App';
-import { IconBack, IconMirror, IconMusic, IconPause, IconPlay, IconRepeat, IconRoute, IconShare } from '../components/Icons';
+import { IconBack, IconExitFullscreen, IconFullscreen, IconMirror, IconMusic, IconPause, IconPlay, IconRepeat, IconRoute, IconShare } from '../components/Icons';
 import { JobBanner } from '../components/JobBanner';
 import { Timeline } from '../components/Timeline';
 import { useKeepAwake } from '../player/keepAwake';
+import { useFullscreen } from '../player/fullscreen';
 import { getProject, putProject } from '../core/storage';
 import { notifyChanged } from '../projectBus';
 import { captureThumb } from '../player/thumb';
@@ -357,6 +358,7 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
       else if (e.key === 'c' || e.key === 'C') engine.toggleCountIn();
       else if (e.key === '?') setHelp((h) => !h);
       else if (e.key === 'l' || e.key === 'L') engine.toggleLoop();
+      else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) void fsToggleRef.current();
       else if (e.key === '[' || e.key === ']') {
         const i = RATES.indexOf(engine.settings.rate);
         const n = RATES[Math.max(0, Math.min(RATES.length - 1, i + (e.key === ']' ? 1 : -1)))];
@@ -370,12 +372,33 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
   const [help, setHelp] = useState(false);
   // 토스트
   const [toast, setToast] = useState<string | null>(null);
+  const [toastAt, setToastAt] = useState(0);
+  const showToast = useMemo(() => (msg: string) => {
+    setToast(msg);
+    setToastAt(performance.now());
+  }, []);
   useEffect(() => {
-    if (!snap.toast) return;
-    setToast(snap.toast.msg);
-    const h = window.setTimeout(() => setToast(null), 2600);
+    if (snap.toast) showToast(snap.toast.msg);
+  }, [snap.toast, showToast]);
+  useEffect(() => {
+    if (!toastAt) return;
+    const h = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(h);
-  }, [snap.toast]);
+  }, [toastAt]);
+  const fs = useFullscreen(showToast);
+  const fsToggleRef = useRef(fs.toggle);
+  fsToggleRef.current = fs.toggle;
+  const fsBtn = (
+    <button
+      className={`icon-btn${fs.on ? ' on' : ''}`}
+      onClick={() => void fs.toggle()}
+      aria-pressed={fs.on}
+      aria-label={fs.on ? '전체화면 끄기' : '전체화면'}
+      title={fs.on ? '전체화면 끄기 (F)' : '전체화면 (F)'}
+    >
+      {fs.on ? <IconExitFullscreen /> : <IconFullscreen />}
+    </button>
+  );
 
   const part = partAt(a.parts, time);
   const next = nextPart(a.parts, time);
@@ -494,6 +517,7 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
               <IconShare />
             </button>
           )}
+          {fsBtn}
         </header>
         <JobBanner projectId={record.id} />
         <div className="wide-body">
@@ -588,7 +612,7 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
                 <dt>M</dt><dd>거울</dd>
                 <dt>L</dt><dd>A-B 반복 (지금 파트)</dd>
                 <dt>C</dt><dd>반복 전 카운트</dd>
-                <dt>F11</dt><dd>전체 화면 (Windows 앱)</dd>
+                <dt>F</dt><dd>전체화면 켜기·끄기 (Esc로도 나가요)</dd>
                 <dt>화면</dt><dd>한 번 누르기 재생·정지, 양옆 두 번 2초 이동</dd>
               </dl>
               <p className="muted small">아무 곳이나 누르면 닫혀요</p>
@@ -615,6 +639,7 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
         <button className="btn small" onClick={toSetup}>
           멤버·파트
         </button>
+        {fsBtn}
       </header>
       <JobBanner projectId={record.id} />
 

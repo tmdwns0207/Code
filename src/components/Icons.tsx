@@ -73,3 +73,13 @@ export const IconTrash = ({ size }: P) => (
     <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
   </svg>
 );
+export const IconFullscreen = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+  </svg>
+);
+export const IconExitFullscreen = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+  </svg>
+);

@@ -1472,3 +1472,9 @@ input[type='range'] {
   border-color: var(--lime);
   background: #0b0c0e;
 }
+
+/* 전체화면 버튼 */
+.icon-btn.on {
+  background: var(--lime);
+  color: var(--lime-ink);
+}

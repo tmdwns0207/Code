@@ -6,6 +6,8 @@
 import type { ObjectDetector } from '@mediapipe/tasks-vision';
 import type { TrackSample } from '../core/types';
 import { colorFeature } from './appearance';
+import { makeStageFilter } from '../core/stage';
+import type { Stage } from '../core/types';
 import { CutDetector, frameSignature } from './scene';
 import { Tracker, type Detection } from './tracker';
 
@@ -181,7 +183,7 @@ function loadVideo(url: string): Promise<HTMLVideoElement> {
 
 export async function analyzeVideo(
   videoUrl: string,
-  opts: { quality: Quality; expectedMembers?: number; onProgress: (p: AnalyzeProgress) => void; signal: AbortSignal },
+  opts: { quality: Quality; expectedMembers?: number; stage?: Stage; onProgress: (p: AnalyzeProgress) => void; signal: AbortSignal },
 ): Promise<{ data: Record<string, TrackSample[]>; sampleRate: number; width: number; height: number; delegate: string }> {
   opts.onProgress({ stage: 'loading', ratio: 0 });
   const video = await loadVideo(videoUrl);
@@ -209,6 +211,8 @@ export async function analyzeVideo(
   tiny.height = Math.max(8, Math.round((48 * H) / W));
   const tctx = tiny.getContext('2d', { willReadFrequently: true })!;
   const cuts = new CutDetector();
+  // 무대 바닥을 찍어 두었으면 발이 무대 밖인 사람(관객·스태프)은 뺀다
+  const onStage = makeStageFilter(opts.stage);
 
   try {
     const tracker = new Tracker({ expectedMembers: opts.expectedMembers });
@@ -229,6 +233,7 @@ export async function analyzeVideo(
       for (const d of res.detections) {
         const b = d.boundingBox;
         if (!b || b.width < 4 || b.height < 10) continue;
+        if (onStage && !onStage(b.originX * scale, b.originY * scale, b.width * scale, b.height * scale)) continue;
         dets.push({
           x: b.originX * scale,
           y: b.originY * scale,

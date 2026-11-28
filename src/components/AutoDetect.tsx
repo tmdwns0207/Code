@@ -31,6 +31,7 @@ export function AutoDetect({ record, update, videoUrl }: { record: ProjectRecord
       const res = await analyzeVideo(videoUrl, {
         quality,
         expectedMembers: Number.isFinite(n) && n > 0 ? n : undefined,
+        stage: a.stage,
         onProgress: setProgress,
         signal: ctrl.signal,
       });
@@ -52,7 +53,7 @@ export function AutoDetect({ record, update, videoUrl }: { record: ProjectRecord
           expectedMembers: Number.isFinite(n) && n > 0 ? n : undefined,
         };
         const keepMine = r.myTrackId !== undefined && r.myTrackId >= 100 ? r.myTrackId : undefined;
-        return { ...r, analysis, analyzed: true, dismissedSwaps: [], myTrackId: keepMine };
+        return { ...r, analysis, analyzed: true, dismissedSwaps: [], checkedMoments: [], myTrackId: keepMine };
       });
       setProgress(null);
     } catch (e) {

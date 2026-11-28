@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { go, routes } from '../App';
 import { IconBack, IconSwap, IconTrash } from '../components/Icons';
 import { AutoDetect } from '../components/AutoDetect';
+import { ReviewMoments } from '../components/ReviewMoments';
+import { StagePicker } from '../components/StagePicker';
+import { findMoments } from '../core/moments';
+import { makeStageFilter } from '../core/stage';
 import { PartBar } from '../components/PartBar';
 import { makeThumbs, type ThumbRequest } from '../detect/thumbs';
 import { makeBeatGrid } from '../core/beats';
@@ -77,6 +81,33 @@ export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecor
   const [firstText, setFirstText] = useState(a.beats ? String(a.beats.countOneAt) : '0');
   const hidden = a.members.filter((m) => m.hidden);
   const thumbs = useVideoThumbs(record.isDemo ? null : videoUrl, a);
+  const [panel, setPanel] = useState<'review' | 'stage' | null>(null);
+  const [stageNote, setStageNote] = useState<string | null>(null);
+  const hasTracks = hasTrackData(a);
+  const momentsLeft = useMemo(() => {
+    if (!hasTracks || panel) return 0;
+    const done = new Set(record.checkedMoments ?? []);
+    return findMoments(a, members.map((m) => m.trackId)).filter((m) => !done.has(m.key)).length;
+    // eslint 없음: 멤버 목록·추적·보정이 바뀔 때만 다시 계산
+  }, [a.tracks, a.idFixes, a.merges, a.members, record.checkedMoments, panel, hasTracks]);
+
+  function saveStage(stage: Analysis['stage']) {
+    const filter = makeStageFilter(stage);
+    let hiddenNow: number[] = [];
+    setA((x) => {
+      if (!filter) return { ...x, stage };
+      // 발이 80% 넘게 무대 밖에 있던 ID는 "멤버 아님"으로
+      hiddenNow = Object.entries(x.tracks.data)
+        .filter(([, s]) => s.length > 0 && s.filter((r) => !filter(r[1], r[2], r[3], r[4])).length / s.length > 0.8)
+        .map(([k]) => Number(k));
+      return { ...x, stage, members: x.members.map((m) => (hiddenNow.includes(m.trackId) ? { ...m, hidden: true } : m)) };
+    });
+    setStageNote(
+      !stage ? '무대 영역을 없앴어요.' : hiddenNow.length ? `무대 밖에 있던 ID ${hiddenNow.join(', ')}을(를) 멤버에서 뺐어요. 아래에서 되돌릴 수 있어요.` : '무대 영역을 저장했어요. 다음 자동 찾기부터 무대 밖 사람은 빼요.',
+    );
+    setPanel(null);
+  }
+
   const [confirmDel, setConfirmDel] = useState<number | null>(null);
 
   function addMember() {
@@ -144,6 +175,9 @@ export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecor
     else setParts(updatePart(a.parts, i, { start: Math.max(0, Math.min(t, a.parts[i].end - 0.5)) }));
   }
 
+  if (panel === 'review') return <ReviewMoments record={record} update={update} videoUrl={record.isDemo ? null : videoUrl} onClose={() => setPanel(null)} />;
+  if (panel === 'stage') return <StagePicker analysis={a} videoUrl={record.isDemo ? null : videoUrl} onSave={saveStage} onClose={() => setPanel(null)} />;
+
   return (
     <div className="page setup">
       <div className="topbar">
@@ -171,6 +205,20 @@ export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecor
       )}
 
       {!record.isDemo && videoUrl && <AutoDetect record={record} update={update} videoUrl={videoUrl} />}
+
+      <div className="row gap wrap check-row">
+        {hasTracks && (
+          <button className={`btn grow${momentsLeft > 0 ? ' outline-lime' : ''}`} onClick={() => setPanel('review')}>
+            누가 누구? 확인{momentsLeft > 0 ? ` · ${momentsLeft}곳` : ' · 모두 확인함'}
+          </button>
+        )}
+        {(videoUrl || record.isDemo) && (
+          <button className="btn grow" onClick={() => setPanel('stage')}>
+            무대 영역 {a.stage ? '수정' : '지정'}
+          </button>
+        )}
+      </div>
+      {stageNote && <p className="muted small">{stageNote}</p>}
 
       <div className="stack">
         {members.map((m) => {

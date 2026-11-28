@@ -98,6 +98,8 @@ export interface ProjectRecord {
   myTrackId?: number;
   /** 사용자가 "아니요"로 넘긴 ID 교환 제안 (시간·멤버 키) */
   dismissedSwaps: string[];
+  /** "누가 누구?"에서 확인을 마친 순간 */
+  checkedMoments?: string[];
   /** 분석 데이터가 있는지(영상만 연 경우 false) */
   analyzed: boolean;
   updatedAt: number;

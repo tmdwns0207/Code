@@ -195,3 +195,23 @@ describe('멤버 수 지정', () => {
     expect(shortTrackIds({ ...m, expectedMembers: 5 })).toEqual([]);
   });
 });
+
+describe('누가 누구? 확인 순간', () => {
+  it('데모: 1:27 지아·하린 교차와 서연이 가려졌다 다시 나타난 순간을 찾는다', async () => {
+    const { findMoments } = await import('./moments');
+    const a = createDemoAnalysis();
+    const ms = findMoments(a, [1, 2, 3, 4, 5]);
+    expect(ms.some((m) => m.kind === 'contact' && m.ids.includes(2) && m.ids.includes(3) && m.start <= DEMO_SWAP_AT && m.end >= DEMO_SWAP_AT)).toBe(true);
+    expect(ms.some((m) => m.kind === 'reappear' && m.ids[0] === 5 && Math.abs(m.start - 44.2) < 0.5)).toBe(true);
+  });
+});
+
+describe('무대 영역', () => {
+  it('발이 무대 바닥 밖이면 제외', async () => {
+    const { makeStageFilter } = await import('./stage');
+    const f = makeStageFilter({ corners: [[210, 880], [1710, 880], [1490, 420], [430, 420]] })!;
+    expect(f(900, 300, 100, 400)).toBe(true); // 발 (950, 700)
+    expect(f(900, 700, 100, 350)).toBe(false); // 발 (950, 1050): 객석
+    expect(f(10, 300, 60, 300)).toBe(false); // 화면 왼쪽 끝
+  });
+});

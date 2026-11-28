@@ -61,3 +61,27 @@ export function makeStageMapper(stage: Stage | undefined, width: number, height:
   // 대략적인 상대 위치: 화면 아래쪽일수록 앞(객석 쪽)
   return (x, y) => [x / width, Math.max(0, Math.min(1, (y / height - 0.35) / 0.55))];
 }
+
+export function pointInPolygon(x: number, y: number, poly: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** 다각형을 중심에서 바깥으로 k배 넓힌다 (발이 무대 끝에 걸친 사람도 포함되게) */
+export function expandPolygon(poly: [number, number][], k: number): [number, number][] {
+  const cx = poly.reduce((s, p) => s + p[0], 0) / poly.length;
+  const cy = poly.reduce((s, p) => s + p[1], 0) / poly.length;
+  return poly.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]);
+}
+
+/** 발 위치가 무대 바닥(조금 넓힌 범위) 안에 있는지 */
+export function makeStageFilter(stage: Stage | undefined): ((x: number, y: number, w: number, h: number) => boolean) | null {
+  if (!stage || stage.corners.length !== 4) return null;
+  const poly = expandPolygon(stage.corners, 1.15);
+  return (x, y, w, h) => pointInPolygon(x + w / 2, y + h, poly);
+}

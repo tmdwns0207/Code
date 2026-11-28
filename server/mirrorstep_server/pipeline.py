@@ -152,6 +152,13 @@ def track_people(video_path: Path, opts: Options, progress: ProgressFn, cancelle
     duration = n_frames / fps if n_frames else 0.0
 
     model = YOLO(opts.model)
+    # NVIDIA GPU면 반정밀도(FP16)로 — 속도는 거의 2배, 정확도 차이는 무시할 만함
+    try:
+        import torch
+
+        use_half = torch.cuda.is_available() and opts.device not in ("cpu",)
+    except Exception:  # noqa: BLE001
+        use_half = False
     tracker_cfg = opts.tracker_cfg or str(Path(__file__).with_name("botsort_dance.yaml"))
     on_stage = make_stage_filter(opts.stage_corners)
     scale = W / WORK_WIDTH if W > WORK_WIDTH else 1.0
@@ -200,7 +207,7 @@ def track_people(video_path: Path, opts: Options, progress: ProgressFn, cancelle
             except Exception:  # noqa: BLE001 - 첫 프레임 전이면 추적기가 없다
                 pass
 
-        res = model.track(frame, persist=True, tracker=tracker_cfg, classes=[0], imgsz=opts.imgsz, device=opts.device, verbose=False, conf=0.1)[0]
+        res = model.track(frame, persist=True, tracker=tracker_cfg, classes=[0], imgsz=opts.imgsz, device=opts.device, half=use_half, verbose=False, conf=0.1)[0]
         small = cv2.cvtColor(cv2.resize(frame, (int(W / scale), int(H / scale)), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
 
         boxes = res.boxes

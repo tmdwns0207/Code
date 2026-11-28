@@ -11,6 +11,7 @@ export default defineConfig(({ mode }) => {
     return {
       base: './',
       define: { __SINGLE_FILE__: 'true' },
+      worker: { format: 'es' as const },
       plugins: [react(), viteSingleFile()],
       resolve: { alias: { 'virtual:pwa-register': fileURLToPath(new URL('./src/stubs/pwa-register.ts', import.meta.url)) } },
       build: { outDir: 'dist-single', emptyOutDir: true },
@@ -20,6 +21,8 @@ export default defineConfig(({ mode }) => {
     // 상대 경로: Electron에서도 같은 빌드를 쓰도록
     base: './',
     define: { __SINGLE_FILE__: 'false' },
+    // 검출 워커는 모듈 워커 (MediaPipe 모듈판 로더를 import로 불러옴)
+    worker: { format: 'es' as const },
     plugins: [
       react(),
       VitePWA({

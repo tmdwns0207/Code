@@ -9,7 +9,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'public', 'mediapipe');
 mkdirSync(out, { recursive: true });
 
-for (const f of ['vision_wasm_internal.js', 'vision_wasm_internal.wasm']) {
+// 모듈판(백그라운드 워커용)도 함께
+for (const f of ['vision_wasm_internal.js', 'vision_wasm_internal.wasm', 'vision_wasm_module_internal.js', 'vision_wasm_module_internal.wasm']) {
   const src = join(root, 'node_modules', '@mediapipe', 'tasks-vision', 'wasm', f);
   const dst = join(out, f);
   if (!existsSync(dst) || statSync(dst).size !== statSync(src).size) copyFileSync(src, dst);

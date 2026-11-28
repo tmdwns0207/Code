@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- 개발용 분석 속도 측정 페이지 (npm run dev 후 /bench/ ). 배포 빌드에는 들어가지 않음 -->
+<html><head><meta charset="utf-8"><base href="/"><title>분석 속도 측정</title></head>
+<body><script type="module">
+import { analyzeVideo } from '/src/detect/analyze.ts';
+window.bench = async (url, opt) => {
+  const t0 = performance.now();
+  let maxGap = 0, last = performance.now();
+  const iv = setInterval(() => { const n = performance.now(); maxGap = Math.max(maxGap, n - last - 50); last = n; }, 50);
+  const r = await analyzeVideo(url, { quality: opt.quality, expectedMembers: 3, onProgress: () => {}, signal: new AbortController().signal, forceMainThread: opt.main, forceSeek: opt.seek });
+  clearInterval(iv);
+  return { sec: +((performance.now() - t0) / 1000).toFixed(1), mode: r.delegate, ids: Object.keys(r.data).length, lens: Object.values(r.data).map((s) => s.length), uiFreezeMs: Math.round(maxGap) };
+};
+window.ready = true;
+</script></body></html>

@@ -6,3 +6,4 @@ dev-dist
 release
 dist-single
 public/mediapipe
+public/bench-video.mp4

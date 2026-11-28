@@ -18,7 +18,9 @@ jobs:
       - run: npm test
       - run: npm run build
       # 실제 Windows에서 빌드하므로 exe 아이콘·버전 정보도 넣는다 (코드 서명은 인증서가 없어 생략)
-      - run: npx electron-builder --win --x64 --publish never -c.win.signAndEditExecutable=true
+      # PowerShell은 -c.win... 인자를 잘못 나눠서 bash로 실행
+      - run: npx electron-builder --win --x64 --publish never --config.win.signAndEditExecutable=true
+        shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@v4

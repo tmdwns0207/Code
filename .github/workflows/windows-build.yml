@@ -1,4 +1,4 @@
-name: Windows 앱 빌드
+name: Windows 앱·분석 서버 빌드
 
 on:
   push:
@@ -29,3 +29,30 @@ jobs:
             release/*-setup.exe
           if-no-files-found: error
           retention-days: 30
+      # 분석 서버 묶음: server 폴더 + 앱 화면(dist). 팀원 GPU PC에서 install.bat → start-server.bat
+      - name: 분석 서버 묶기
+        shell: pwsh
+        run: |
+          $dst = 'pkg/MirrorStep-Server'
+          New-Item -ItemType Directory -Force $dst | Out-Null
+          Copy-Item -Recurse server "$dst/server"
+          Remove-Item -Recurse -Force "$dst/server/tests" -ErrorAction SilentlyContinue
+          Copy-Item -Recurse dist "$dst/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MirrorStep-Server
+          path: pkg/
+          if-no-files-found: error
+          retention-days: 30
+
+  server-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # API·묶기 테스트는 YOLO/PyTorch 없이 돈다
+      - run: pip install fastapi httpx python-multipart opencv-python-headless numpy scipy pytest
+      - run: python -m pytest -q
+        working-directory: server

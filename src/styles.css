@@ -1192,3 +1192,31 @@ input[type='range'] {
   flex: none;
   white-space: nowrap;
 }
+.seg-toggle {
+  display: inline-flex;
+  background: var(--surface-2);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+.seg-toggle button {
+  border: 0;
+  background: transparent;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--muted);
+}
+.seg-toggle button.on {
+  background: var(--text);
+  color: #111;
+}
+.server-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg);
+}

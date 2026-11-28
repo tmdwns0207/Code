@@ -1,0 +1,16 @@
+# 댄스 무대용 BoT-SORT 설정 (ultralytics 추적기)
+# 10Hz로 넣으므로 track_buffer 20 = 2초 동안 가려져도 ID 유지 (설계서 기준)
+tracker_type: botsort
+track_high_thresh: 0.45
+track_low_thresh: 0.1
+new_track_thresh: 0.5
+track_buffer: 20
+match_thresh: 0.8
+fuse_score: true
+# 카메라가 움직이는 영상 보정 (줌·팬)
+gmc_method: sparseOptFlow
+# 재식별(겉모습 특징)으로 겹쳤다 떨어진 사람 구분
+proximity_thresh: 0.5
+appearance_thresh: 0.8
+with_reid: true
+model: auto

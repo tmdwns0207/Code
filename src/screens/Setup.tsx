@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { go } from '../App';
+import { go, routes } from '../App';
 import { IconBack, IconSwap, IconTrash } from '../components/Icons';
 import { PartBar } from '../components/PartBar';
 import { makeBeatGrid } from '../core/beats';
@@ -119,7 +119,7 @@ export function SetupScreen({ record, update }: { record: ProjectRecord; update:
   return (
     <div className="page setup">
       <div className="topbar">
-        <button className="icon-btn" onClick={() => go('/')} aria-label="처음으로">
+        <button className="icon-btn" onClick={() => go(routes.home)} aria-label="처음으로">
           <IconBack />
         </button>
         <div className="muted small ellipsis">{a.project.title}</div>
@@ -380,7 +380,7 @@ export function SetupScreen({ record, update }: { record: ProjectRecord; update:
       </details>
 
       <div className="bottom-cta">
-        <button className="btn primary big block" onClick={() => go(`/p/${record.id}/play`)}>
+        <button className="btn primary big block" onClick={() => go(routes.play(record.id))}>
           연습 시작하기
         </button>
       </div>

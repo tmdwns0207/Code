@@ -1,36 +1,50 @@
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { viteSingleFile } from 'vite-plugin-singlefile';
 
-// PWA: 홈 화면 설치 + 오프라인 동작 (연습실 와이파이 대비)
-export default defineConfig({
-  plugins: [
-    react(),
-    VitePWA({
-      registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png'],
-      manifest: {
-        name: 'MirrorStep',
-        short_name: 'MirrorStep',
-        description: '무대 영상을 멤버별로 나눠 거울모드·속도 조절·멤버 확대로 연습',
-        lang: 'ko',
-        theme_color: '#0d0e11',
-        background_color: '#0d0e11',
-        display: 'standalone',
-        orientation: 'any',
-        start_url: '/',
-        icons: [
-          { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
-          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-          { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' },
-        ],
-      },
-      workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png}'],
-      },
-    }),
-  ],
-  server: { host: true },
-  preview: { host: true },
+// mode 'single' : HTML 파일 하나로 묶은 웹 링크용 빌드 (dist-single/index.html)
+// 그 외        : PWA 빌드 (dist/) — 웹 배포와 Windows 앱(Electron)이 함께 쓴다
+export default defineConfig(({ mode }) => {
+  if (mode === 'single') {
+    return {
+      base: './',
+      plugins: [react(), viteSingleFile()],
+      resolve: { alias: { 'virtual:pwa-register': fileURLToPath(new URL('./src/stubs/pwa-register.ts', import.meta.url)) } },
+      build: { outDir: 'dist-single', emptyOutDir: true },
+    };
+  }
+  return {
+    // 상대 경로: Electron에서 file:// 로 열 수 있도록
+    base: './',
+    plugins: [
+      react(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        injectRegister: false,
+        includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png'],
+        manifest: {
+          name: 'MirrorStep',
+          short_name: 'MirrorStep',
+          description: '무대 영상을 멤버별로 나눠 거울모드·속도 조절·멤버 확대로 연습',
+          lang: 'ko',
+          theme_color: '#0d0e11',
+          background_color: '#0d0e11',
+          display: 'standalone',
+          orientation: 'any',
+          start_url: './',
+          icons: [
+            { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
+            { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
+            { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+            { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' },
+          ],
+        },
+        workbox: { globPatterns: ['**/*.{js,css,html,svg,png}'] },
+      }),
+    ],
+    server: { host: true },
+    preview: { host: true },
+  };
 });

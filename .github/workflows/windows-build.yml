@@ -1,0 +1,31 @@
+name: Windows 앱 빌드
+
+on:
+  push:
+    branches: [main, master, 'ccr-*']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      # 실제 Windows에서 빌드하므로 exe 아이콘·버전 정보도 넣는다 (코드 서명은 인증서가 없어 생략)
+      - run: npx electron-builder --win --x64 --publish never -c.win.signAndEditExecutable=true
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MirrorStep-Windows
+          path: |
+            release/*-portable.exe
+            release/*-setup.exe
+          if-no-files-found: error
+          retention-days: 30

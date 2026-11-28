@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { go } from '../App';
+import { go, routes } from '../App';
 import { DEMO_ID } from '../core/demo';
 import { fmtTime, uid } from '../core/format';
 import { AnalysisFormatError, emptyAnalysis, fromAnalysisJSON } from '../core/io';
@@ -64,7 +64,7 @@ export function Home() {
       }
       await putVideo(id, video);
       await putProject({ id, analysis, isDemo: false, hasVideo: true, dismissedSwaps: [], analyzed, updatedAt: Date.now() });
-      go(`/p/${id}/setup`);
+      go(routes.setup(id));
     } catch (e) {
       if (e instanceof SyntaxError) setError('분석 JSON 파일을 읽을 수 없어요 (JSON 형식 오류).');
       else if (e instanceof AnalysisFormatError) setError(`분석 JSON 형식이 맞지 않아요: ${e.message}`);
@@ -79,8 +79,14 @@ export function Home() {
     await refresh();
   }
 
+  // 삭제는 두 번 눌러 확인 (웹 링크에서는 확인 창을 띄울 수 없음)
+  const [confirmId, setConfirmId] = useState<string | null>(null);
   async function remove(p: ProjectRecord) {
-    if (!confirm(`"${p.analysis.project.title}" 프로젝트를 이 기기에서 지울까요? 영상도 함께 지워져요.`)) return;
+    if (confirmId !== p.id) {
+      setConfirmId(p.id);
+      return;
+    }
+    setConfirmId(null);
     await deleteProject(p.id);
     await refresh();
   }
@@ -100,7 +106,7 @@ export function Home() {
           <h2>데모로 체험하기</h2>
           <p className="muted">5인 무대(3:12) 분석 결과가 들어 있어요. 멤버 지정 → 연습 화면까지 모든 기능을 눌러볼 수 있어요.</p>
         </div>
-        <button className="btn primary" onClick={() => go(`/p/${DEMO_ID}/setup`)}>
+        <button className="btn primary" onClick={() => go(routes.setup(DEMO_ID))}>
           데모 열기
         </button>
       </section>
@@ -144,10 +150,10 @@ export function Home() {
                   </div>
                 </div>
                 <div className="row gap">
-                  <button className="btn small" onClick={() => go(`/p/${p.id}/setup`)}>
+                  <button className="btn small" onClick={() => go(routes.setup(p.id))}>
                     멤버·파트
                   </button>
-                  <button className="btn small primary" onClick={() => go(`/p/${p.id}/play`)}>
+                  <button className="btn small primary" onClick={() => go(routes.play(p.id))}>
                     연습
                   </button>
                   {p.isDemo ? (
@@ -155,8 +161,8 @@ export function Home() {
                       초기화
                     </button>
                   ) : (
-                    <button className="btn small ghost" onClick={() => remove(p)}>
-                      삭제
+                    <button className={`btn small ${confirmId === p.id ? 'danger' : 'ghost'}`} onClick={() => remove(p)} onBlur={() => setConfirmId(null)}>
+                      {confirmId === p.id ? '정말 삭제' : '삭제'}
                     </button>
                   )}
                 </div>

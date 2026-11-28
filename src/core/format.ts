@@ -25,7 +25,7 @@ export function clamp(v: number, lo: number, hi: number): number {
 }
 
 export function uid(prefix = 'p'): string {
-  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  return `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 }
 
 /** 받침 유무에 따라 조사 선택: josa('지아','와','과') → '지아와' */

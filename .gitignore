@@ -3,3 +3,5 @@ dist
 dev-dist
 *.tsbuildinfo
 .DS_Store
+release
+dist-single

@@ -1089,3 +1089,8 @@ select.input {
     flex-basis: 100%;
   }
 }
+.btn.danger {
+  background: #ff6b6b;
+  color: #1a0505;
+}
+.icon-spacer { width: 44px; flex: none; }

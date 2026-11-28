@@ -6,15 +6,23 @@ import { useProject } from './useProject';
 
 type Route = { name: 'home' } | { name: 'setup'; id: string } | { name: 'play'; id: string };
 
+// 주소 형식: #setup-<프로젝트ID>, #play-<프로젝트ID>, 비어 있으면 처음 화면
+// (웹 링크에서는 '#' 뒤에 영문·숫자·하이픈만 쓸 수 있어 이 형식을 쓴다)
 function parseHash(): Route {
-  const h = window.location.hash.replace(/^#\/?/, '');
-  const m = h.match(/^p\/([^/]+)\/(setup|play)$/);
-  if (m) return { name: m[2] as 'setup' | 'play', id: decodeURIComponent(m[1]) };
+  const h = window.location.hash.replace(/^#/, '');
+  const m = h.match(/^(setup|play)-([A-Za-z0-9-]+)$/);
+  if (m) return { name: m[1] as 'setup' | 'play', id: m[2] };
   return { name: 'home' };
 }
 
-export function go(path: string) {
-  window.location.hash = path;
+export const routes = {
+  home: '',
+  setup: (id: string) => `setup-${id}`,
+  play: (id: string) => `play-${id}`,
+};
+
+export function go(hash: string) {
+  window.location.hash = hash;
 }
 
 export function App() {
@@ -36,7 +44,7 @@ function ProjectRoute({ id, screen }: { id: string; screen: 'setup' | 'play' }) 
     return (
       <div className="center-msg">
         <p>프로젝트를 찾을 수 없어요. 이 기기에 저장된 프로젝트만 열 수 있어요.</p>
-        <button className="btn" onClick={() => go('/')}>
+        <button className="btn" onClick={() => go(routes.home)}>
           처음으로
         </button>
       </div>

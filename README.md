@@ -3,7 +3,15 @@
 무대 영상을 멤버별로 나눠 **거울모드 · 속도 조절 · 멤버 확대**로 바로 연습하는 웹앱(PWA)입니다.
 "내 파트만, 거울로, 느리게"를 버튼 몇 번으로 할 수 있습니다.
 
-## 실행
+## 바로 실행하기
+
+- **Windows**: `MirrorStep-0.1.0-portable.exe`를 더블클릭하면 설치 없이 실행됩니다.
+  설치형(`MirrorStep-0.1.0-setup.exe`)과 portable 파일은 GitHub의 **Actions → Windows 앱 빌드** 실행 결과에서 `MirrorStep-Windows`로 내려받을 수 있습니다.
+  코드 서명이 없어서 처음 실행할 때 "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누르세요.
+  `F11`로 전체 화면(거울 앞 모드), 앱이 켜져 있는 동안 화면이 꺼지지 않습니다.
+- **웹 링크**: 설치 없이 브라우저에서 바로 열립니다. 영상과 분석 결과는 각 기기의 브라우저 안에만 저장됩니다.
+
+## 개발자용 실행
 
 Node.js 20 이상이 필요합니다.
 
@@ -13,6 +21,10 @@ npm run dev        # 개발 서버 (http://localhost:5173, 같은 와이파이�
 npm run build      # 배포용 빌드 → dist/
 npm run preview    # 빌드 결과 확인 (PWA·오프라인 동작 포함)
 npm test           # 핵심 로직 테스트
+npm run app        # 데스크톱 앱(Electron)으로 실행
+npm run dist:win   # Windows용 portable·설치형 exe 만들기 → release/  (설치형은 Windows에서 빌드)
+npm run dist:win:portable  # portable exe만 (Linux·Mac에서도 가능)
+npm run build:single       # HTML 파일 하나로 묶기 → dist-single/index.html
 ```
 
 처음 화면에서 **데모 열기**를 누르면 5인 무대(3:12) 분석 결과로 모든 기능을 바로 눌러볼 수 있습니다.

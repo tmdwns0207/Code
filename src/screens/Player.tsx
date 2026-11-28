@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { go } from '../App';
+import { go, routes } from '../App';
 import { IconBack, IconMirror, IconMusic, IconPause, IconPlay, IconRepeat, IconRoute, IconShare } from '../components/Icons';
 import { Timeline } from '../components/Timeline';
 import { countAt, eightCountDuration, nearestBeatIndex } from '../core/beats';
@@ -15,6 +15,15 @@ import { PlayerEngine, RATES } from '../player/engine';
 import { Camera, cropView, drawBoxes, drawFrame, drawMinimap, fitCanvas, fitContain, type MiniPoint, type Overlay } from '../player/render';
 
 type Update = (fn: (r: ProjectRecord) => ProjectRecord) => void;
+
+/** 다른 페이지 안에 들어간 웹 링크 화면에서는 파일 저장·공유가 막혀 있어 내보내기 버튼을 숨긴다 */
+const canExport = (() => {
+  try {
+    return window.self === window.top;
+  } catch {
+    return false;
+  }
+})();
 
 function useMedia(q: string): boolean {
   const [m, setM] = useState(() => window.matchMedia(q).matches);
@@ -79,7 +88,7 @@ export function PlayerScreen({
           <h2>영상 파일을 연결해주세요</h2>
           <p className="muted">이 기기에 저장된 영상이 없어요. 분석에 쓴 것과 같은 영상 파일을 골라주세요.</p>
           <input type="file" accept="video/*" onChange={(e) => e.target.files?.[0] && void attachVideo(e.target.files[0])} />
-          <button className="btn ghost" onClick={() => go('/')}>
+          <button className="btn ghost" onClick={() => go(routes.home)}>
             처음으로
           </button>
         </div>
@@ -319,9 +328,10 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
 
   function saveLoop() {
     if (!s.loop) return;
-    const name = prompt('구간 이름', loopPart ? partShort(loopPart, byId) : `구간 ${a.loops.length + 1}`);
-    if (!name) return;
+    // 이름은 구간의 파트 이름으로 자동 지정 (웹 링크에서는 입력 창을 띄울 수 없음)
+    const name = loopPart ? partShort(loopPart, byId) : `구간 ${a.loops.length + 1}`;
     update((r) => ({ ...r, analysis: { ...r.analysis, loops: [...r.analysis.loops, { name, start: s.loop!.a, end: s.loop!.b }] } }));
+    engine.toast(`"${name}" 구간을 저장했어요.`);
   }
 
   const loopSaved = !!s.loop && a.loops.some((l) => Math.abs(l.start - s.loop!.a) < 0.05 && Math.abs(l.end - s.loop!.b) < 0.05);
@@ -344,7 +354,7 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
   );
 
   const subtitle = `${record.analyzed ? `${members.length}인 · ` : ''}${fmtTime(duration)} · ${record.analyzed ? '분석 완료' : '영상만'}`;
-  const back = () => go(`/p/${record.id}/setup`);
+  const back = () => go(routes.setup(record.id));
 
   const toastEl = toast && (
     <div className="toast" role="status">
@@ -380,9 +390,11 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
           <button className={`toggle${s.voice ? ' on' : ''}`} onClick={() => engine.toggleVoice()} aria-pressed={s.voice}>
             음성 카운트 {s.voice ? '켬' : '끔'}
           </button>
-          <button className="icon-btn" onClick={share} aria-label="분석 파일 공유">
-            <IconShare />
-          </button>
+          {canExport && (
+            <button className="icon-btn" onClick={share} aria-label="분석 파일 공유">
+              <IconShare />
+            </button>
+          )}
         </header>
         <div className="wide-body">
           <section className="panel stage-panel">
@@ -479,9 +491,13 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
           <h1>{a.project.title}</h1>
           <div className="muted small">{subtitle}</div>
         </div>
-        <button className="icon-btn" onClick={share} aria-label="분석 파일 공유">
-          <IconShare />
-        </button>
+        {canExport ? (
+          <button className="icon-btn" onClick={share} aria-label="분석 파일 공유">
+            <IconShare />
+          </button>
+        ) : (
+          <span className="icon-spacer" />
+        )}
       </header>
 
       <section className="phone-stage">

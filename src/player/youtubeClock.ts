@@ -44,6 +44,9 @@ export class YouTubeClock implements Clock {
   private seekTarget: { t: number; until: number } | null = null;
   /** 사용자가 원하는 재생 상태 */
   private wantPlay = false;
+  /** 재생 요청 뒤 실제로 재생이 시작됐는지, 다시 요청한 횟수 */
+  private playConfirmed = true;
+  private replays = 0;
   private title: string | undefined;
   private listeners = new Set<(e: YouTubeEvent) => void>();
 
@@ -84,6 +87,8 @@ export class YouTubeClock implements Clock {
 
   async play() {
     this.wantPlay = true;
+    this.playConfirmed = false;
+    this.replays = 0;
     if (this.state === S.ended) this.seek(0);
     this.cmd('playVideo');
     // 일정 시간 안에 재생이 시작되지 않으면 직접 눌러야 하는 기기로 본다
@@ -295,11 +300,16 @@ export class YouTubeClock implements Clock {
     this.state = st;
     if (st === S.playing) {
       this.wantPlay = true;
+      this.playConfirmed = true;
       window.clearTimeout(this.tapTimer);
       this.fire({ type: 'playing' });
     } else if (st === S.ended) {
       this.wantPlay = false;
       if (this._duration > 0) this.base = this._duration;
+    } else if (st === S.paused && this.wantPlay && !this.playConfirmed && this.replays < 3) {
+      // 재생 요청 뒤 아직 한 번도 재생되지 않았는데 멈춤이 오면(준비 중 위치 이동 등) 다시 재생
+      this.replays++;
+      this.cmd('playVideo');
     } else if (st === S.paused && !this.seekTarget) {
       // 유튜브 쪽에서 멈춘 경우(광고 끝, 다른 탭 등)
       this.wantPlay = false;

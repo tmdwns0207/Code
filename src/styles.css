@@ -245,6 +245,8 @@ select.input {
   max-width: min(92vw, 520px);
   z-index: 50;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+  /* 안내가 떠 있어도 아래 바·버튼을 누를 수 있게 */
+  pointer-events: none;
 }
 
 /* ── 홈 ── */
@@ -1755,4 +1757,117 @@ input[type='range'] {
 }
 .set-jump .set-name {
   flex: 1;
+}
+
+/* 구간 반복 패널 */
+.loop-panel {
+  background: var(--surface);
+  border: 1px solid var(--lime);
+  border-radius: 14px;
+  padding: 12px;
+  margin-top: 12px;
+  display: grid;
+  gap: 10px;
+}
+.wide-loops .loop-panel {
+  margin-top: 0;
+  flex: 1 1 560px;
+  min-width: 0;
+}
+.lp-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.lp-head .small {
+  flex: 1;
+  min-width: 0;
+}
+.lp-close {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-weight: 700;
+}
+.lp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.lp-label {
+  width: 2.6em;
+  font-weight: 800;
+  font-size: 14px;
+}
+.lp-time {
+  width: 5.6em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  padding: 8px 6px;
+}
+.lp-time.bad {
+  border-color: #ff6b6b;
+}
+.lp-btn {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-weight: 700;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.lp-btn:disabled {
+  opacity: 0.35;
+}
+.lp-btn.now,
+.lp-btn.armed {
+  background: var(--lime);
+  color: var(--lime-ink);
+  border-color: var(--lime);
+}
+.lp-foot {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.tl-mark {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--lime);
+  border-radius: 2px;
+}
+/* 가로(PC·태블릿): 구간 반복 패널을 두 줄로 낮게 */
+.wide-loops .loop-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 8px 12px;
+}
+.wide-loops .lp-head {
+  flex: 1 1 100%;
+}
+.wide-loops .lp-row,
+.wide-loops .lp-foot {
+  flex-wrap: nowrap;
+}
+.wide-loops .lp-label {
+  width: auto;
+}
+.wide-loops .lp-btn,
+.wide-loops .lp-time,
+.wide-loops .lp-close {
+  height: 34px;
+}
+.wide-loops .lp-close {
+  padding: 0 12px;
 }

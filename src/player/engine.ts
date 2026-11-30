@@ -87,8 +87,9 @@ export class PlayerEngine {
       loopCount: resume?.loopOn ? 1 : 0,
       myPartOnly: false,
       showMinimap: false,
-      voice: prefs.voice ?? false,
-      countIn: prefs.countIn ?? false,
+      // 음성 카운트·반복 전 카운트는 화면에서 뺐다 (예전에 켜 둔 설정도 끈다)
+      voice: false,
+      countIn: false,
     };
     clock.setRate(settings.rate);
     // 끝까지 본 영상은 처음부터
@@ -387,6 +388,12 @@ export class PlayerEngine {
 
   cancelMark() {
     if (this.snap.markA !== null) this.emit({ markA: null });
+  }
+
+  /** 구간 반복 끄기 (구간 값은 남겨 둔다) */
+  stopLoop() {
+    this.cancelMark();
+    if (this.snap.settings.loopOn) this.set({ loopOn: false });
   }
 
   toggleMinimap() {

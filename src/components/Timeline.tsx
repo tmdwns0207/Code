@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { partColor } from '../core/parts';
 import type { Member, Part } from '../core/types';
 
-/** 파트 색 타임라인. 누르면 이동, 끌면 A-B 반복 구간 지정 */
+/** 파트 색 타임라인. 누르거나 끌어서 이동 (반복 구간은 '구간 반복' 패널에서 정한다) */
 export function Timeline({
   parts,
   duration,
@@ -12,7 +12,7 @@ export function Timeline({
   byId,
   focusId,
   onSeek,
-  onRange,
+  mark,
 }: {
   parts: Part[];
   duration: number;
@@ -22,11 +22,13 @@ export function Timeline({
   byId: Map<number, Member>;
   focusId: number | null;
   onSeek: (t: number) => void;
-  onRange: (a: number, b: number) => void;
+  /** 구간 시작만 정했을 때 표시 */
+  mark?: number | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const down = useRef<{ x: number; t: number } | null>(null);
-  const [range, setRange] = useState<{ a: number; b: number } | null>(null);
+  const down = useRef(false);
+  /** 끄는 동안 보여줄 위치 (놓을 때 이동) */
+  const [scrub, setScrub] = useState<number | null>(null);
   const d = duration || 1;
   const pct = (t: number) => `${(Math.max(0, Math.min(d, t)) / d) * 100}%`;
   const tAt = (clientX: number) => {
@@ -34,7 +36,8 @@ export function Timeline({
     return Math.max(0, Math.min(d, ((clientX - r.left) / r.width) * d));
   };
 
-  const shown = range ?? (loopOn ? loop : null);
+  const shown = loopOn ? loop : null;
+  const head = scrub ?? time;
 
   return (
     <div
@@ -48,25 +51,21 @@ export function Timeline({
       tabIndex={0}
       onPointerDown={(e) => {
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-        down.current = { x: e.clientX, t: tAt(e.clientX) };
+        down.current = true;
+        setScrub(tAt(e.clientX));
       }}
       onPointerMove={(e) => {
-        if (!down.current) return;
-        if (Math.abs(e.clientX - down.current.x) > 8) {
-          const t = tAt(e.clientX);
-          setRange({ a: Math.min(t, down.current.t), b: Math.max(t, down.current.t) });
-        }
+        if (down.current) setScrub(tAt(e.clientX));
       }}
       onPointerUp={(e) => {
         if (!down.current) return;
-        if (range) onRange(range.a, range.b);
-        else onSeek(tAt(e.clientX));
-        down.current = null;
-        setRange(null);
+        down.current = false;
+        setScrub(null);
+        onSeek(tAt(e.clientX));
       }}
       onPointerCancel={() => {
-        down.current = null;
-        setRange(null);
+        down.current = false;
+        setScrub(null);
       }}
     >
       <div className="tl-track">
@@ -81,8 +80,9 @@ export function Timeline({
           );
         })}
       </div>
-      {shown && <div className={`tl-loop${range ? ' pending' : ''}`} style={{ left: pct(shown.a), width: pct(shown.b - shown.a) }} />}
-      <div className="tl-head" style={{ left: pct(time) }} />
+      {shown && <div className="tl-loop" style={{ left: pct(shown.a), width: pct(shown.b - shown.a) }} />}
+      {mark !== undefined && mark !== null && <div className="tl-mark" style={{ left: pct(mark) }} />}
+      <div className="tl-head" style={{ left: pct(head) }} />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { go, playSetSong, routes, takeSetAuto, type SetContext } from '../App';
 import { ShareCodeDialog } from '../components/ShareCodeDialog';
+import { LoopPanel, type Draft } from '../components/LoopPanel';
 import { makeShareCode } from '../library';
 import { IconBack, IconExitFullscreen, IconFullscreen, IconMirror, IconMusic, IconPause, IconPlay, IconRepeat, IconRoute, IconShare } from '../components/Icons';
 import { JobBanner } from '../components/JobBanner';
@@ -307,7 +308,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
     };
   }, [engine, update, record.id]);
 
-  // 무대 화면 누르기: 한 번 = 재생/정지, 왼쪽·오른쪽 두 번 = 2초 뒤로·앞으로, 가운데 두 번 = 거울
+  // 무대 화면 누르기: 한 번 = 재생/정지, 왼쪽·오른쪽 두 번 = 5초 뒤로·앞으로, 가운데 두 번 = 거울
   const [ripple, setRipple] = useState<{ side: 'l' | 'c' | 'r'; text: string; id: number } | null>(null);
   const tapRef = useRef<{ t: number; timer: number } | null>(null);
   const showRipple = (side: 'l' | 'c' | 'r', text: string) => {
@@ -327,11 +328,11 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
         window.clearTimeout(prev.timer);
         tapRef.current = null;
         if (fx < 0.38) {
-          engine.nudge(-2);
-          showRipple('l', '−2초');
+          engine.nudge(-5);
+          showRipple('l', '−5초');
         } else if (fx > 0.62) {
-          engine.nudge(2);
-          showRipple('r', '+2초');
+          engine.nudge(5);
+          showRipple('r', '+5초');
         } else {
           engine.toggleMirror();
           showRipple('c', engine.settings.mirror ? '거울 켬' : '거울 끔');
@@ -366,16 +367,13 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
       if (e.key === ' ') {
         e.preventDefault();
         void engine.togglePlay();
-      } else if (e.key === 'ArrowLeft') engine.nudge(-2);
-      else if (e.key === 'ArrowRight') engine.nudge(2);
-      else if (e.key === ',') engine.counts(-8);
-      else if (e.key === '.') engine.counts(8);
+      } else if (e.key === 'ArrowLeft') engine.nudge(e.shiftKey ? -10 : -5);
+      else if (e.key === 'ArrowRight') engine.nudge(e.shiftKey ? 10 : 5);
+      else if (e.key === ',') engine.nudge(-10);
+      else if (e.key === '.') engine.nudge(10);
       else if (e.key === 'm' || e.key === 'M') engine.toggleMirror();
-      else if (e.key === 'c' || e.key === 'C') engine.toggleCountIn();
       else if (e.key === '?') setHelp((h) => !h);
-      else if (e.key === 'l' || e.key === 'L') engine.toggleLoop();
-      else if ((e.key === 'a' || e.key === 'A') && !e.ctrlKey && !e.metaKey) engine.markA();
-      else if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey) engine.markB();
+      else if (e.key === 'l' || e.key === 'L') keyLoop.current?.();
       else if (e.key === 'n' || e.key === 'N') keyNav.current?.(1);
       else if (e.key === 'p' || e.key === 'P') keyNav.current?.(-1);
       else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) void fsToggleRef.current();
@@ -390,6 +388,8 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
   }, [engine]);
 
   const [help, setHelp] = useState(false);
+  /** 구간 반복 패널 열기·닫기 (L 키) */
+  const keyLoop = useRef<(() => void) | null>(null);
   /** 세트리스트 이전·다음 곡 (N·P 키) */
   const keyNav = useRef<((d: number) => void) | null>(null);
   // 토스트
@@ -512,6 +512,66 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
     engine.toast('분석 파일을 내보냈어요. 영상은 포함되지 않아요.');
   }
 
+  // ───── 구간 반복 상태 ─────
+  const [loopOpen, setLoopOpen] = useState(() => engine.settings.loopOn);
+  const [draft, setDraft] = useState<Draft>(() => {
+    const l = engine.settings.loopOn ? engine.settings.loop : null;
+    return l ? { a: l.a, b: l.b } : { a: null, b: null };
+  });
+  const [picking, setPicking] = useState<'a' | 'b' | null>(null);
+  const clampT = (t: number) => Math.round(Math.max(0, Math.min(duration, t)) * 10) / 10;
+  const applyDraft = (d: Draft) => {
+    setDraft(d);
+    if (d.a !== null && d.b !== null) engine.setLoop(d.a, d.b);
+    else engine.stopLoop();
+  };
+  const setPoint = (which: 'a' | 'b', raw: number) => {
+    const t = clampT(raw);
+    if (which === 'a') {
+      // 시작이 끝을 넘으면 끝을 다시 정하게
+      const b = draft.b !== null && draft.b - t >= 0.3 ? draft.b : null;
+      if (draft.b !== null && b === null) showToast('시작이 끝보다 뒤라서 끝을 다시 정해주세요');
+      applyDraft({ a: t, b });
+    } else {
+      if (draft.a === null) {
+        showToast('시작을 먼저 정해주세요');
+        return;
+      }
+      if (t - draft.a < 0.3) {
+        showToast('끝은 시작보다 뒤여야 해요');
+        return;
+      }
+      applyDraft({ a: draft.a, b: t });
+    }
+  };
+  const openLoop = () => {
+    setLoopOpen(true);
+    if (draft.a !== null && draft.b !== null) engine.setLoop(draft.a, draft.b);
+  };
+  const closeLoop = () => {
+    setLoopOpen(false);
+    setPicking(null);
+    engine.stopLoop();
+  };
+  const toggleLoopPanel = () => (loopOpen ? closeLoop() : openLoop());
+  keyLoop.current = toggleLoopPanel;
+  /** 바를 누르면 이동. 구간을 바에서 고르는 중이면 시작 → 끝 차례로 정한다 */
+  const onBarTap = (t: number) => {
+    if (picking === 'a') {
+      applyDraft({ a: clampT(t), b: null });
+      setPicking('b');
+    } else if (picking === 'b') {
+      if (draft.a !== null && clampT(t) - draft.a >= 0.3) {
+        setPoint('b', t);
+        setPicking(null);
+      } else showToast('끝은 시작보다 뒤를 눌러주세요');
+    } else engine.seek(t);
+  };
+  // 반복 중 바뀐 구간(저장한 구간 누르기 등)을 패널에 맞춘다
+  useEffect(() => {
+    if (s.loopOn && s.loop) setDraft((d) => (d.a === s.loop!.a && d.b === s.loop!.b ? d : { a: s.loop!.a, b: s.loop!.b }));
+  }, [s.loopOn, s.loop]);
+
   function saveLoop() {
     if (!s.loop) return;
     // 이름은 구간의 파트 이름으로 자동 지정 (웹 링크에서는 입력 창을 띄울 수 없음)
@@ -530,12 +590,12 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
       parts={a.parts}
       duration={duration}
       time={time}
-      loop={s.loop}
-      loopOn={s.loopOn}
+      loop={loopOpen && draft.a !== null && draft.b !== null ? { a: draft.a, b: draft.b } : null}
+      loopOn={loopOpen}
       byId={byId}
       focusId={s.selected ?? record.myTrackId ?? null}
-      onSeek={(t) => engine.seek(t)}
-      onRange={(x, y) => engine.setLoop(x, y)}
+      onSeek={onBarTap}
+      mark={loopOpen && draft.a !== null && draft.b === null ? draft.a : null}
     />
   );
 
@@ -544,7 +604,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
   const back = () => go(routes.home);
   const toSetup = () => go(routes.setup(record.id));
 
-  // ───── 구간 반복: A·B 찍기, 저장한 구간 원터치, 이름 바꾸기 ─────
+  // ───── 구간 반복 패널: 지금 위치로 찍기 ±0.5초, 시간 입력, 바에서 차례로 고르기 ─────
   const [renaming, setRenaming] = useState<{ i: number; text: string } | null>(null);
   const commitRename = () => {
     if (!renaming) return;
@@ -552,18 +612,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
     if (name) update((r) => ({ ...r, analysis: { ...r.analysis, loops: r.analysis.loops.map((l, j) => (j === renaming.i ? { ...l, name } : l)) } }));
     setRenaming(null);
   };
-  const abEl = (
-    <div className="ab-row">
-      <button className={`ab-btn${snap.markA !== null ? ' armed' : ''}`} onClick={() => engine.markA()} title="구간 시작 지점 (A 키)">
-        A{snap.markA !== null ? ` ${fmtTime(snap.markA)}` : ''}
-      </button>
-      <button className="ab-btn" onClick={() => engine.markB()} title="구간 끝 지점 (B 키)">
-        B
-      </button>
-      <span className="muted tiny ab-hint">{snap.markA !== null ? '구간이 끝나는 곳에서 B를 누르세요' : '재생하면서 시작에서 A, 끝에서 B → 바로 반복'}</span>
-    </div>
-  );
-  const loopsEl = (a.loops.length > 0 || (s.loopOn && !loopSaved)) && (
+  const loopsEl = a.loops.length > 0 && (
     <div className="loops">
       {a.loops.map((l, i) => {
         const on = s.loopOn && s.loop && Math.abs(s.loop.a - l.start) < 0.05 && Math.abs(s.loop.b - l.end) < 0.05;
@@ -588,7 +637,14 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
           );
         return (
           <span key={i} className={`loop-chip${on ? ' on' : ''}`}>
-            <button onClick={() => engine.setLoop(l.start, l.end)} title="이 구간 반복">
+            <button
+              onClick={() => {
+                setLoopOpen(true);
+                setPicking(null);
+                applyDraft({ a: l.start, b: l.end });
+              }}
+              title="이 구간 반복"
+            >
               {l.name} <span className="muted">{fmtTime(l.start)}–{fmtTime(l.end)}</span>
             </button>
             <button className="x" aria-label={`${l.name} 이름 바꾸기`} title="이름 바꾸기" onClick={() => setRenaming({ i, text: l.name })}>
@@ -604,12 +660,28 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
           </span>
         );
       })}
-      {s.loopOn && !loopSaved && (
-        <button className="loop-chip add" onClick={saveLoop}>
-          + 지금 구간 저장
-        </button>
-      )}
     </div>
+  );
+  const loopPanelEl = loopOpen && (
+    <LoopPanel
+      draft={draft}
+      picking={picking}
+      loopOn={s.loopOn}
+      loopCount={s.loopCount}
+      onStart={(t) => setPoint('a', t)}
+      onEnd={(t) => setPoint('b', t)}
+      onNowStart={() => setPoint('a', engine.clock.currentTime())}
+      onNowEnd={() => setPoint('b', engine.clock.currentTime())}
+      onPick={() => setPicking((p) => (p ? null : 'a'))}
+      onClose={closeLoop}
+      saveButton={
+        s.loopOn && !loopSaved ? (
+          <button className="loop-chip add" onClick={saveLoop}>
+            + 이 구간 저장
+          </button>
+        ) : undefined
+      }
+    />
   );
 
   // ───── 공유 코드 ─────
@@ -763,12 +835,6 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
           <button className={`toggle${s.mirror ? ' on' : ''}`} onClick={() => engine.toggleMirror()} aria-pressed={s.mirror}>
             거울모드 {s.mirror ? '켬' : '끔'}
           </button>
-          <button className={`toggle${s.voice ? ' on' : ''}`} onClick={() => engine.toggleVoice()} aria-pressed={s.voice}>
-            음성 카운트 {s.voice ? '켬' : '끔'}
-          </button>
-          <button className={`toggle${s.countIn ? ' on' : ''}`} onClick={() => engine.toggleCountIn()} aria-pressed={s.countIn} title="반복할 때마다 5·6·7·8 세고 시작">
-            반복 전 카운트 {s.countIn ? '켬' : '끔'}
-          </button>
           <button className="icon-btn" onClick={openShareCode} aria-label="공유 코드 만들기" title="공유 코드">
             <IconShare />
           </button>
@@ -834,20 +900,28 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
             </section>
           </aside>
         </div>
-        <div className="wide-loops">
-          {abEl}
-          {loopsEl}
-        </div>
+        {(loopPanelEl || loopsEl) && (
+          <div className="wide-loops">
+            {loopPanelEl}
+            {loopsEl}
+          </div>
+        )}
         <footer className="wide-foot">
           <button className="play-btn" onClick={() => void engine.togglePlay()} aria-label={playing ? '일시정지' : '재생'}>
             {playing ? <IconPause size={26} /> : <IconPlay size={26} />}
           </button>
           <div className="row gap-s">
-            <button className="round-btn s" onClick={() => engine.counts(-8)}>
-              -8
+            <button className="round-btn s" onClick={() => engine.nudge(-10)} aria-label="10초 뒤로">
+              -10
             </button>
-            <button className="round-btn s" onClick={() => engine.counts(8)}>
-              +8
+            <button className="round-btn s" onClick={() => engine.nudge(-5)} aria-label="5초 뒤로">
+              -5
+            </button>
+            <button className="round-btn s" onClick={() => engine.nudge(5)} aria-label="5초 앞으로">
+              +5
+            </button>
+            <button className="round-btn s" onClick={() => engine.nudge(10)} aria-label="10초 앞으로">
+              +10
             </button>
           </div>
           <div className="wide-tl">
@@ -872,7 +946,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
             ))}
           </div>
           <div className="row gap-s">
-            <button className={`mini-toggle${s.loopOn ? ' on' : ''}`} onClick={() => engine.toggleLoop()} aria-pressed={s.loopOn} title="A-B 반복">
+            <button className={`mini-toggle${loopOpen ? ' on' : ''}`} onClick={toggleLoopPanel} aria-pressed={loopOpen} title="구간 반복 (L)">
               <IconRepeat size={18} />
             </button>
             <button className={`mini-toggle${s.myPartOnly ? ' on' : ''}`} onClick={() => engine.toggleMyPart()} aria-pressed={s.myPartOnly} title="내 파트만">
@@ -886,16 +960,14 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
               <h2>단축키</h2>
               <dl className="keys">
                 <dt>Space</dt><dd>재생·정지</dd>
-                <dt>← →</dt><dd>2초 이동</dd>
-                <dt>, .</dt><dd>8카운트 이동</dd>
+                <dt>← →</dt><dd>5초 이동</dd>
+                <dt>, . (Shift+← →)</dt><dd>10초 이동</dd>
                 <dt>[ ]</dt><dd>속도 낮추기·높이기</dd>
                 <dt>M</dt><dd>거울</dd>
-                <dt>L</dt><dd>A-B 반복 (지금 파트)</dd>
-                <dt>C</dt><dd>반복 전 카운트</dd>
-                <dt>A · B</dt><dd>구간 시작·끝 찍기 (B를 누르면 바로 반복)</dd>
+                <dt>L</dt><dd>구간 반복 패널 열기·끄기</dd>
                 <dt>N · P</dt><dd>세트리스트 다음·이전 곡</dd>
                 <dt>F</dt><dd>전체화면 켜기·끄기 (Esc로도 나가요)</dd>
-                <dt>화면</dt><dd>한 번 누르기 재생·정지, 양옆 두 번 2초 이동</dd>
+                <dt>화면</dt><dd>한 번 누르기 재생·정지, 양옆 두 번 5초 이동</dd>
               </dl>
               <p className="muted small">아무 곳이나 누르면 닫혀요</p>
             </div>
@@ -1021,10 +1093,10 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
             <i className="outline" />
             반복 구간
           </span>
-          <span className="muted">끌어서 구간 지정</span>
+          <span className="muted">구간 반복 버튼으로 구간 지정</span>
         </div>
 
-        {abEl}
+        {loopPanelEl}
         {loopsEl}
 
         <div className="label">속도</div>
@@ -1041,9 +1113,9 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
             <IconMirror />
             거울
           </button>
-          <button className={`tool${s.loopOn ? ' on' : ''}`} onClick={() => engine.toggleLoop()} aria-pressed={s.loopOn}>
+          <button className={`tool${loopOpen ? ' on' : ''}`} onClick={toggleLoopPanel} aria-pressed={loopOpen}>
             <IconRepeat />
-            A-B 반복
+            구간 반복
           </button>
           <button className={`tool${s.myPartOnly ? ' on' : ''}`} onClick={() => engine.toggleMyPart()} aria-pressed={s.myPartOnly} disabled={!a.parts.length}>
             <IconMusic />
@@ -1056,34 +1128,28 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
         </div>
 
         <div className="transport">
-          <button className="round-btn" onClick={() => engine.nudge(-2)} aria-label="2초 뒤로">
-            -2s
+          <button className="round-btn" onClick={() => engine.nudge(-10)} aria-label="10초 뒤로">
+            -10s
           </button>
-          <button className="round-btn" onClick={() => engine.counts(-8)} aria-label="8카운트 뒤로">
-            -8
+          <button className="round-btn" onClick={() => engine.nudge(-5)} aria-label="5초 뒤로">
+            -5s
           </button>
           <button className="play-btn big" onClick={() => void engine.togglePlay()} aria-label={playing ? '일시정지' : '재생'}>
             {playing ? <IconPause size={34} /> : <IconPlay size={34} />}
           </button>
-          <button className="round-btn" onClick={() => engine.counts(8)} aria-label="8카운트 앞으로">
-            +8
+          <button className="round-btn" onClick={() => engine.nudge(5)} aria-label="5초 앞으로">
+            +5s
           </button>
-          <button className="round-btn" onClick={() => engine.nudge(2)} aria-label="2초 앞으로">
-            +2s
+          <button className="round-btn" onClick={() => engine.nudge(10)} aria-label="10초 앞으로">
+            +10s
           </button>
         </div>
         <div className="row gap wrap center-row">
-          <button className={`pill-toggle${s.voice ? ' on' : ''}`} onClick={() => engine.toggleVoice()} aria-pressed={s.voice}>
-            음성 카운트 {s.voice ? '켬' : '끔'}
-          </button>
-          <button className={`pill-toggle${s.countIn ? ' on' : ''}`} onClick={() => engine.toggleCountIn()} aria-pressed={s.countIn}>
-            반복 전 5·6·7·8 {s.countIn ? '켬' : '끔'}
-          </button>
           <button className="pill-toggle" onClick={openShareCode}>
             공유 코드
           </button>
         </div>
-        <p className="muted tiny center-text">화면을 한 번 누르면 재생·정지, 양옆을 두 번 누르면 2초 이동, 가운데를 두 번 누르면 거울</p>
+        <p className="muted tiny center-text">화면을 한 번 누르면 재생·정지, 양옆을 두 번 누르면 5초 이동, 가운데를 두 번 누르면 거울</p>
       </div>
       {toastEl}
       {codeEl}

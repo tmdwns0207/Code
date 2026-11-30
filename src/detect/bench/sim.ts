@@ -2,13 +2,14 @@
 // 데모의 5인 동선(교차·대형 변경 포함)을 정답으로 두고, 실제 검출기에서 생기는 문제를 섞는다:
 // - 겹치면 뒤쪽 사람은 가려져 놓치거나(신뢰도↓) 박스가 잘림
 // - 무작위 누락, 박스 흔들림, 오검출
-// - 비슷한 의상(색 특징이 서로 가까움), 겹칠 때 색이 섞임
+// - 비슷한 의상(상의·하의 색이 서로 가까움, 머리색은 사람마다 다르지만 겹치기도 함), 겹칠 때 색이 섞임
 // - 빠른 스텝(0.4초 안에 옆으로 크게 이동)
 // - 카메라 컷(확대 화면으로 바뀌었다 돌아옴)
 
 import { demoTruthBox } from '../../core/demo';
+import { maxGapFor, sampleAt } from '../../core/tracks';
 import type { Box, TrackSample } from '../../core/types';
-import { FEAT_LEN, normalize } from '../appearance';
+import { BINS, FEAT_LEN, normalize } from '../appearance';
 
 export interface SimDetection {
   x: number;
@@ -95,15 +96,36 @@ const H = 1080;
 
 export function simulate(sc: Scenario): SimFrame[] {
   const r = prng(sc.seed);
-  // 멤버별 의상 색: 공통 색(검정 계열)과 개인 색을 섞는다
-  const common = normalize(Float32Array.from({ length: FEAT_LEN }, (_, i) => (i === 12 ? 0.6 : i === 13 ? 0.3 : 0.01)));
+  // 멤버별 겉모습: 머리(머리카락+피부), 상의, 하의를 따로 만든다
+  const block = (pairs: [number, number][]) => {
+    const b = new Float32Array(BINS);
+    for (const [i, v] of pairs) b[i] += v;
+    return b;
+  };
+  // 머리색 팔레트(검정이 둘, 나머지는 다름) + 공통 피부색(색상 1칸)
+  const HAIR: [number, number][][] = [
+    [[12, 0.6]], // 검정
+    [[1, 0.35], [13, 0.25]], // 갈색
+    [[12, 0.45], [13, 0.15]], // 검정(조금 밝음)
+    [[2, 0.4], [15, 0.2]], // 금발
+    [[11, 0.45], [14, 0.15]], // 분홍 염색
+    [[8, 0.4], [13, 0.2]], // 파랑 염색
+  ];
+  const commonTop = block([[12, 0.6], [13, 0.3]]);
+  const commonBottom = block([[12, 0.8], [13, 0.2]]);
   const base = new Map<number, Float32Array>();
   for (const m of sc.members) {
-    const own = new Float32Array(FEAT_LEN);
-    own[(m * 5) % 12] = 0.7;
-    own[(m * 5 + 1) % 12] = 0.3;
-    normalize(own);
-    base.set(m, normalize(own.map((v, i) => v * (1 - sc.similarOutfits) + common[i] * sc.similarOutfits)));
+    const f = new Float32Array(FEAT_LEN);
+    const head = block([...HAIR[(m - 1) % HAIR.length], [1, 0.4]]);
+    const ownTop = block([[(m * 5) % 12, 0.7], [(m * 5 + 1) % 12, 0.3]]);
+    const ownBottom = block([[(m * 7 + 3) % 12, 0.5], [13, 0.5]]);
+    const sim = sc.similarOutfits;
+    for (let i = 0; i < BINS; i++) {
+      f[i] = head[i];
+      f[BINS + i] = ownTop[i] * (1 - sim) + commonTop[i] * sim;
+      f[2 * BINS + i] = ownBottom[i] * (1 - sim) * 0.6 + commonBottom[i] * (1 - (1 - sim) * 0.6);
+    }
+    base.set(m, normalize(f));
   }
   // 빠른 스텝: 멤버마다 무작위 시점에 0.4초 동안 옆으로 이동했다 돌아옴
   const steps = new Map<number, { t: number; dx: number }[]>();
@@ -172,6 +194,8 @@ export function simulate(sc: Scenario): SimFrame[] {
         for (let k = 0; k < FEAT_LEN; k++) f[k] = f[k] * (1 - occ) + of[k] * occ;
       }
       for (let k = 0; k < FEAT_LEN; k++) f[k] = Math.max(0, f[k] + gauss(r) * 0.04);
+      // 머리가 화면 위로 잘리거나(확대) 너무 작으면 머리 부분은 비어 있다
+      if (box.y < 0 || box.h < 120) for (let k = 0; k < BINS; k++) f[k] = 0;
       dets.push({ ...box, score, feat: normalize(f), gt: p.id });
     });
     if (r() < sc.falsePositives * 10) {
@@ -191,6 +215,8 @@ export interface Metrics {
   idSwitches: number;
   /** 1초 이상 보인 출력 ID 개수 (멤버 수에 가까울수록 좋음) */
   ids: number;
+  /** 무대 위에 있는데 그 멤버의 박스가 화면에 안 보인(놓친·끊긴) 시간 비율 — 앱 재생과 같은 보간 기준 */
+  lost: number;
 }
 
 function iouBox(a: Box, b: { x: number; y: number; w: number; h: number }) {
@@ -249,6 +275,29 @@ export function evaluate(frames: SimFrame[], out: Record<string, TrackSample[]>)
     usedO.add(p.oid);
     correct += p.n;
   }
+  // 놓침: 멤버에 연결된 출력 ID의 박스가 재생 화면에서 안 보이는 순간 (검출이 없던 순간 포함)
+  const oidOf = new Map<number, string>();
+  {
+    const ug = new Set<number>();
+    const uo = new Set<string>();
+    for (const p of pairs) {
+      if (ug.has(p.gt) || uo.has(p.oid)) continue;
+      ug.add(p.gt);
+      uo.add(p.oid);
+      oidOf.set(p.gt, p.oid);
+    }
+  }
+  let onStage = 0;
+  let lostN = 0;
+  for (const f of frames) {
+    for (const tr of f.truth) {
+      const b = tr.box;
+      if (b.x + b.w < 0 || b.x > W || b.y > H || b.y + b.h < 0) continue;
+      onStage++;
+      const oid = oidOf.get(tr.id);
+      if (!oid || !sampleAt(out[oid], f.t, maxGapFor(5))) lostN++;
+    }
+  }
   let idSwitches = 0;
   seq.forEach((s) => {
     let last: string | null = null;
@@ -259,5 +308,5 @@ export function evaluate(frames: SimFrame[], out: Record<string, TrackSample[]>)
     }
   });
   const ids = Object.values(out).filter((s) => s.length >= 5).length;
-  return { correctFollow: visibleTotal ? correct / visibleTotal : 0, idSwitches, ids };
+  return { correctFollow: visibleTotal ? correct / visibleTotal : 0, idSwitches, ids, lost: onStage ? lostN / onStage : 0 };
 }

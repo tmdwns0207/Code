@@ -121,6 +121,43 @@ export class TrackResolver {
   box(memberId: number, t: number): Box | null {
     return this.rawMerged(this.sourceId(memberId, t), t);
   }
+
+  /**
+   * 따라가기 화면용 부드러운 박스. 분석이 끝난 영상이라 앞뒤 시간을 함께 볼 수 있으므로
+   * - 위치: t 앞뒤 ±0.5초를 가우시안 무게로 평균 (지연 없이 떨림만 줄임)
+   * - 크기: t 앞뒤 ±1.5초 박스 높이의 중앙값 (팔·다리 동작으로 박스가 커졌다 작아져도 확대 배율이 출렁이지 않게)
+   */
+  smoothBox(memberId: number, t: number): Box | null {
+    const here = this.box(memberId, t);
+    if (!here) return null;
+    let sw = 0;
+    let cx = 0;
+    let fy = 0;
+    for (let k = -5; k <= 5; k++) {
+      const b = k === 0 ? here : this.box(memberId, t + k * 0.1);
+      if (!b) continue;
+      const w = Math.exp(-((k * 0.1) ** 2) / (2 * 0.2 * 0.2));
+      cx += (b.x + b.w / 2) * w;
+      fy += (b.y + b.h) * w;
+      sw += w;
+    }
+    cx /= sw;
+    fy /= sw;
+    const hs: number[] = [];
+    const ws: number[] = [];
+    for (let k = -6; k <= 6; k++) {
+      const b = k === 0 ? here : this.box(memberId, t + k * 0.25);
+      if (b) {
+        hs.push(b.h);
+        ws.push(b.w);
+      }
+    }
+    hs.sort((a, b) => a - b);
+    ws.sort((a, b) => a - b);
+    const h = hs[hs.length >> 1];
+    const w = ws[ws.length >> 1];
+    return { x: cx - w / 2, y: fy - h, w, h, conf: here.conf };
+  }
 }
 
 function buildMergeMap(merges: Merge[]): Map<number, number[]> {

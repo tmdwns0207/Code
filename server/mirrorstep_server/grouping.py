@@ -4,6 +4,8 @@
 2) 그 순간에서 앞·뒤로 시간을 따라가며, 비슷한 시각에 나타난 조각들을 한꺼번에(헝가리안)
    움직임 방향·옷 색이 가장 잘 맞는 사람에게 붙인다
 3) 짧은 조각·맞닿은 동안의 조각은 마지막에 들어갈 자리가 있으면 붙인다
+4) 두 사람의 "어느 순간 이후"를 맞바꿔 보고 더 자연스러우면 바꾼다 (교차하며 뒤바뀐 이름 바로잡기)
+겉모습은 머리·상의·하의 부분별로 비교하고, 이 영상에서 사람을 잘 가르는 부분에 무게를 둔다.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from .appearance import FEAT_LEN, feat_distance
+from .appearance import DEFAULT_WEIGHTS, FEAT_LEN, feat_distance, part_weights
 
 INF = math.inf
 
@@ -100,7 +102,7 @@ class Identity:
         return self.feat_sum / self.feat_w if self.feat_w > 0 else None
 
 
-def fit_cost(ident: Identity, p: Piece) -> float:
+def fit_cost(ident: Identity, p: Piece, w=DEFAULT_WEIGHTS) -> float:
     before = after = None
     for q in ident.pieces:
         if overlaps_in_time(q, p):
@@ -124,7 +126,7 @@ def fit_cost(ident: Identity, p: Piece) -> float:
         m += c
         k += 1
     f = ident.feat()
-    app = feat_distance(f, p.feat) if f is not None and p.feat is not None else 0.3
+    app = feat_distance(f, p.feat, w) if f is not None and p.feat is not None else 0.3
     solid = not p.contact and p.length >= 3
     if solid and app > 0.5:
         return INF
@@ -145,7 +147,7 @@ def _hungarian(cost: list[list[float]]) -> list[int]:
     return res
 
 
-def group_by_members(pieces: list[Piece], n: int) -> list[list[Piece]]:
+def group_by_members(pieces: list[Piece], n: int, repair: bool = True) -> list[list[Piece]]:
     solid = [p for p in pieces if not p.contact and p.length >= 5]
     minor = [p for p in pieces if not (not p.contact and p.length >= 5)]
     ids: list[Identity] = []
@@ -166,6 +168,8 @@ def group_by_members(pieces: list[Piece], n: int) -> list[list[Piece]]:
         ident.add(p)
         ids.append(ident)
     seeded = {id(p) for p in seed}
+    # 씨앗(확실히 다른 사람들)끼리 비교해 이 영상에서 사람을 잘 가르는 부분(머리·상의·하의)에 무게
+    w = part_weights([p.feat for p in seed])
 
     # 2) 앞·뒤로 시간을 따라가며 한꺼번에 짝짓기
     seed_t = max((p.start for p in seed), default=0.0)
@@ -206,7 +210,7 @@ def group_by_members(pieces: list[Piece], n: int) -> list[list[Piece]]:
                         row.append(INF)
                         continue
                     f = ident.feat()
-                    app = feat_distance(f, p.feat) if f is not None and p.feat is not None else 0.3
+                    app = feat_distance(f, p.feat, w) if f is not None and p.feat is not None else 0.3
                     row.append(INF if app > 0.5 else m + app)
                 row += [new_cost] * slots_new
                 cost.append(row)
@@ -228,7 +232,7 @@ def group_by_members(pieces: list[Piece], n: int) -> list[list[Piece]]:
     for p in sorted(minor, key=lambda p: -p.length):
         best, best_cost = -1, INF
         for gi, ident in enumerate(ids):
-            c = fit_cost(ident, p)
+            c = fit_cost(ident, p, w)
             if c < best_cost:
                 best, best_cost = gi, c
         if best >= 0:
@@ -239,7 +243,75 @@ def group_by_members(pieces: list[Piece], n: int) -> list[list[Piece]]:
             ids.append(ident)
         elif p.length >= 5:
             extras.append([p])
-    return [ident.pieces for ident in ids] + extras
+    groups = [ident.pieces for ident in ids]
+    if repair:
+        repair_swaps(groups, w)
+    return groups + extras
+
+
+# ───────── 교차 뒤 뒤바뀜 바로잡기 (앱의 repairSwaps 와 같은 방식) ─────────
+
+BROKEN = 2.0  # 이어질 수 없는 움직임 한 번의 벌점
+
+
+def chain_cost(ps: list[Piece], w) -> float:
+    s = sorted(ps, key=lambda p: p.start)
+    c = 0.0
+    for i in range(1, len(s)):
+        if overlaps_in_time(s[i - 1], s[i]):
+            return INF
+        m = motion_cost(s[i - 1], s[i])
+        c += m if m != INF else BROKEN
+    good = [p for p in s if p.feat is not None and not p.contact and p.length >= 3]
+    if good:
+        tot = sum(p.length for p in good)
+        mean = sum(p.feat * p.length for p in good) / tot
+        for p in good:
+            c += feat_distance(mean, p.feat, w) * min(p.length, 30) * 0.3
+    return c
+
+
+def repair_swaps(groups: list[list[Piece]], w) -> None:
+    """두 사람의 "어느 순간 이후" 조각을 통째로 맞바꿔 보고 전체 비용이 줄면 바꾼다 (최대 6바퀴)"""
+    cost = [chain_cost(g, w) for g in groups]
+    for _ in range(6):
+        improved = False
+        for a in range(len(groups)):
+            for b in range(a + 1, len(groups)):
+                times = sorted({p.start for p in groups[a] + groups[b]})[1:]
+                best, best_t, best_a, best_b = 0.0, None, None, None
+                for t in times:
+                    na = [p for p in groups[a] if p.start < t] + [p for p in groups[b] if p.start >= t]
+                    nb = [p for p in groups[b] if p.start < t] + [p for p in groups[a] if p.start >= t]
+                    gain = cost[a] + cost[b] - (chain_cost(na, w) + chain_cost(nb, w))
+                    if gain > best + 1e-6:
+                        best, best_t, best_a, best_b = gain, t, na, nb
+                if best > 0.05 and best_t is not None:
+                    groups[a], groups[b] = best_a, best_b
+                    cost[a], cost[b] = chain_cost(best_a, w), chain_cost(best_b, w)
+                    improved = True
+        if not improved:
+            break
+
+
+def fill_gaps(s: list[list[float]], max_gap: float, step: float) -> list[list[float]]:
+    """잠깐 가려져 끊긴 구간(최대 max_gap초)을 앞뒤 위치로 이어 메운다 (앱의 fillGaps 와 같음)"""
+    if max_gap <= 0 or len(s) < 2:
+        return s
+    out = [s[0]]
+    for i in range(1, len(s)):
+        a, b = s[i - 1], s[i]
+        gap = b[0] - a[0]
+        if step * 1.6 < gap <= max_gap:
+            h = (a[4] + b[4]) / 2
+            dist = math.hypot(b[1] + b[3] / 2 - (a[1] + a[3] / 2), b[2] + b[4] - (a[2] + a[4])) / h
+            if dist <= 0.6 + 0.8 * gap:
+                k = int(gap // step)
+                for j in range(1, k):
+                    u = j * step / gap
+                    out.append([round(a[0] + j * step, 2), *(round(a[c] + (b[c] - a[c]) * u, 1) for c in (1, 2, 3, 4)), 0.05])
+        out.append(b)
+    return out
 
 
 def merge_samples(group: list[Piece]) -> list[list[float]]:
@@ -270,11 +342,11 @@ def estimate_members(counts: list[int]) -> int:
     return max(1, s[int(len(s) * 0.9)])
 
 
-def to_tracks(groups: list[list[Piece]], step: float, min_visible: float = 1.0) -> dict[str, list[list[float]]]:
-    """묶음 → 앱의 tracks 형식. 오래 보인 사람부터 ID 1, 2, 3…"""
+def to_tracks(groups: list[list[Piece]], step: float, min_visible: float = 1.0, fill: float = 1.5) -> dict[str, list[list[float]]]:
+    """묶음 → 앱의 tracks 형식. 오래 보인 사람부터 ID 1, 2, 3… 잠깐 끊긴 곳은 메운다"""
     items = []
     for g in groups:
-        s = merge_samples(g)
+        s = fill_gaps(merge_samples(g), fill, step)
         v = visible_time(s, step)
         if v >= min_visible:
             items.append((v, s[0][0], s))

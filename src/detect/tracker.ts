@@ -12,7 +12,7 @@
 // 남는 오류(ID 뒤바뀜, 짧은 ID)는 멤버 지정 화면의 교환·합치기·"누가 누구?" 확인으로 고친다.
 
 import type { TrackSample } from '../core/types';
-import { featDistance, FEAT_LEN } from './appearance';
+import { DEFAULT_WEIGHTS, featDistance, FEAT_LEN, partWeights } from './appearance';
 import { hungarian } from './hungarian';
 
 export interface Detection {
@@ -36,9 +36,13 @@ export interface TrackerOptions {
   minVisible: number;
   /** 알려준 멤버 수 (없으면 전역 묶기 대신 단순 잇기) */
   expectedMembers?: number;
+  /** 묶은 뒤 교차 지점에서 뒤바뀐 이름을 바로잡는 단계 */
+  repair: boolean;
+  /** 이 시간(초) 이하로 끊긴 구간은 앞뒤를 이어 박스를 메운다 (0 = 안 함) */
+  fillGaps: number;
 }
 
-const DEFAULTS: TrackerOptions = { keepAlive: 2, highScore: 0.45, lowScore: 0.1, minVisible: 1 };
+const DEFAULTS: TrackerOptions = { keepAlive: 2, highScore: 0.45, lowScore: 0.1, minVisible: 1, repair: true, fillGaps: 1.5 };
 
 export function iou(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): number {
   const x1 = Math.max(a.x, b.x);
@@ -320,9 +324,9 @@ export class Tracker {
     const all0 = [...this.pieces, ...this.active.map((tr) => tr.cur)].filter((p) => p.samples.length > 0);
     const pieces = all0.map(toPiece);
     const n = this.opts.expectedMembers && this.opts.expectedMembers > 0 ? this.opts.expectedMembers : estimateMembers(this.counts);
-    const groups = groupByMembers(pieces, n);
+    const groups = groupByMembers(pieces, n, { repair: this.opts.repair });
     const all = groups
-      .map((g) => ({ samples: mergeSamples(g), visible: 0 }))
+      .map((g) => ({ samples: fillGaps(mergeSamples(g), this.opts.fillGaps, step), visible: 0 }))
       .map((x) => ({ ...x, visible: visibleTime(x.samples, step) }))
       .filter((x) => x.visible >= this.opts.minVisible)
       .sort((a, b) => b.visible - a.visible || a.samples[0][0] - b.samples[0][0]);
@@ -419,6 +423,34 @@ function mergeSamples(g: Piece[]): TrackSample[] {
   return out;
 }
 
+/**
+ * 잠깐 가려져 끊긴 구간(최대 maxGap초)을 앞뒤 위치로 이어 박스를 메운다.
+ * 끊기기 전후 위치가 너무 멀면(다른 곳으로 이동) 메우지 않는다. 메운 샘플은 신뢰도를 낮게(0.05) 둔다.
+ */
+export function fillGaps(s: TrackSample[], maxGap: number, step: number): TrackSample[] {
+  if (maxGap <= 0 || s.length < 2) return s;
+  const out: TrackSample[] = [s[0]];
+  for (let i = 1; i < s.length; i++) {
+    const a = s[i - 1];
+    const b = s[i];
+    const gap = b[0] - a[0];
+    if (gap > step * 1.6 && gap <= maxGap) {
+      const h = (a[4] + b[4]) / 2;
+      const dist = Math.hypot(b[1] + b[3] / 2 - (a[1] + a[3] / 2), b[2] + b[4] - (a[2] + a[4])) / h;
+      if (dist <= 0.6 + 0.8 * gap) {
+        const k = Math.floor(gap / step);
+        for (let j = 1; j < k; j++) {
+          const u = (j * step) / gap;
+          const r = (v: number) => Math.round(v * 10) / 10;
+          out.push([Math.round((a[0] + j * step) * 100) / 100, r(a[1] + (b[1] - a[1]) * u), r(a[2] + (b[2] - a[2]) * u), r(a[3] + (b[3] - a[3]) * u), r(a[4] + (b[4] - a[4]) * u), 0.05]);
+        }
+      }
+    }
+    out.push(b);
+  }
+  return out;
+}
+
 function at(p: Piece, which: 'start' | 'end') {
   const s = which === 'start' ? p.samples[0] : p.samples[p.samples.length - 1];
   return { t: s[0], cx: s[1] + s[3] / 2, fy: s[2] + s[4], h: s[4] };
@@ -474,7 +506,7 @@ function newIdentity(p: Piece): Identity {
 }
 
 /** 조각 p를 사람 id에 넣을 때의 비용: 앞뒤 조각과의 움직임 + 옷 색. Infinity = 불가 */
-function fitCost(id: Identity, p: Piece): number {
+function fitCost(id: Identity, p: Piece, w: readonly number[] = DEFAULT_WEIGHTS): number {
   let before: Piece | null = null;
   let after: Piece | null = null;
   for (const q of id.pieces) {
@@ -497,7 +529,7 @@ function fitCost(id: Identity, p: Piece): number {
     k++;
   }
   const f = identityFeat(id);
-  const appRaw = f && p.feat ? featDistance(f, p.feat) : 0.3;
+  const appRaw = f && p.feat ? featDistance(f, p.feat, w) : 0.3;
   // 맞닿은 동안·아주 짧은 조각은 색이 섞였거나 불확실해 색 비교를 약하게
   const solid = !p.contact && p.len >= 3;
   if (solid && appRaw > 0.5) return Infinity;
@@ -511,32 +543,24 @@ function fitCost(id: Identity, p: Piece): number {
  * 3) 짧은 조각·맞닿은 동안의 조각은 마지막에 들어갈 자리가 있으면 붙인다
  * 어디에도 안 맞는 긴 조각은 따로 둔다(화면에서 "합치기" 후보). 아주 짧은 것은 버린다.
  */
-export function groupByMembers(pieces: Piece[], n: number): Piece[][] {
+export function groupByMembers(pieces: Piece[], n: number, opts: { repair?: boolean } = {}): Piece[][] {
   const solid = pieces.filter((p) => !p.contact && p.len >= 5);
   const minor = pieces.filter((p) => !(!p.contact && p.len >= 5));
   const ids: Identity[] = [];
   const extras: Piece[][] = [];
 
   // 1) 씨앗: 동시에 보인 조각 수가 가장 많고(최대 N), 그 조각들이 가장 긴 순간
-  let seed: Piece[] = [];
-  let seedScore = -1;
-  const times = [...new Set(solid.flatMap((p) => [p.start + 0.01, (p.start + p.end) / 2]))];
-  for (const t of times) {
-    const live = solid.filter((p) => p.start <= t && p.end >= t).sort((a, b) => b.len - a.len).slice(0, n);
-    const score = live.length * 1e6 + live.reduce((acc, p) => acc + p.len, 0);
-    if (score > seedScore) {
-      seedScore = score;
-      seed = live;
-    }
-  }
+  const seed = seedPieces(solid, n);
   for (const p of seed) ids.push(newIdentity(p));
   const seeded = new Set(seed);
+  // 씨앗(확실히 다른 사람들)끼리 비교해, 이 영상에서 사람을 잘 가르는 부분(머리·상의·하의)에 무게를 둔다
+  const w = partWeights(seed.map((p) => p.feat));
 
   const place = (p: Piece, allowNew: boolean): boolean => {
     let best = -1;
     let bestCost = Infinity;
     ids.forEach((id, gi) => {
-      const c = fitCost(id, p);
+      const c = fitCost(id, p, w);
       if (c < bestCost) {
         bestCost = c;
         best = gi;
@@ -580,7 +604,7 @@ export function groupByMembers(pieces: Piece[], n: number): Piece[][] {
           const m = nb ? (dir === 1 ? motionCost(nb, p) : motionCost(p, nb)) : 0.6;
           if (!Number.isFinite(m)) return Infinity;
           const f = identityFeat(id);
-          const app = f && p.feat ? featDistance(f, p.feat) : 0.3;
+          const app = f && p.feat ? featDistance(f, p.feat, w) : 0.3;
           if (app > 0.5) return Infinity;
           return m + app;
         }),
@@ -601,7 +625,93 @@ export function groupByMembers(pieces: Piece[], n: number): Piece[][] {
   for (const p of minor.sort((x, y) => y.len - x.len)) {
     if (!place(p, false) && p.len >= 5) extras.push([p]);
   }
-  return [...ids.map((id) => id.pieces), ...extras];
+  const groups = ids.map((id) => id.pieces);
+  if (opts.repair !== false) repairSwaps(groups, w);
+  return [...groups, ...extras];
+}
+
+// ───────── 교차 뒤 뒤바뀜 바로잡기 ─────────
+
+const BROKEN = 2; // 이어질 수 없는 움직임 한 번의 벌점
+
+/** 한 사람(조각 목록)의 비용: 이어지는 조각 사이 움직임 + 각 조각 옷 색이 그 사람 평균과 다른 정도 */
+function chainCost(ps: Piece[], w: readonly number[]): number {
+  const s = [...ps].sort((a, b) => a.start - b.start);
+  let c = 0;
+  for (let i = 1; i < s.length; i++) {
+    if (overlapsInTime(s[i - 1], s[i])) return Infinity;
+    const m = motionCost(s[i - 1], s[i]);
+    c += Number.isFinite(m) ? m : BROKEN;
+  }
+  // 겉모습: 또렷한 조각들의 길이 가중 평균과 비교
+  let wsum = 0;
+  const mean = new Float32Array(FEAT_LEN);
+  for (const p of s)
+    if (p.feat && !p.contact && p.len >= 3) {
+      for (let i = 0; i < FEAT_LEN; i++) mean[i] += p.feat[i] * p.len;
+      wsum += p.len;
+    }
+  if (wsum > 0) {
+    for (let i = 0; i < FEAT_LEN; i++) mean[i] /= wsum;
+    for (const p of s) if (p.feat && !p.contact && p.len >= 3) c += featDistance(mean, p.feat, w) * Math.min(p.len, 30) * 0.3;
+  }
+  return c;
+}
+
+/**
+ * 두 사람의 "어느 순간 이후" 조각을 통째로 맞바꿔 보고, 전체 비용이 줄면 바꾼다(교차하며 이름이 뒤바뀐 곳 바로잡기).
+ * 바꿀 순간 후보는 조각이 시작하는 시각들. 더 나아지지 않을 때까지 반복(최대 6바퀴).
+ */
+export function repairSwaps(groups: Piece[][], w: readonly number[]): void {
+  const cost = groups.map((g) => chainCost(g, w));
+  for (let round = 0; round < 6; round++) {
+    let improved = false;
+    for (let a = 0; a < groups.length; a++)
+      for (let b = a + 1; b < groups.length; b++) {
+        const times = [...new Set([...groups[a], ...groups[b]].map((p) => p.start))].sort((x, y) => x - y).slice(1);
+        let best = 0;
+        let bestT = NaN;
+        let bestA: Piece[] = [];
+        let bestB: Piece[] = [];
+        for (const t of times) {
+          const na = [...groups[a].filter((p) => p.start < t), ...groups[b].filter((p) => p.start >= t)];
+          const nb = [...groups[b].filter((p) => p.start < t), ...groups[a].filter((p) => p.start >= t)];
+          const ca = chainCost(na, w);
+          const cb = chainCost(nb, w);
+          const gain = cost[a] + cost[b] - (ca + cb);
+          if (gain > best + 1e-6) {
+            best = gain;
+            bestT = t;
+            bestA = na;
+            bestB = nb;
+          }
+        }
+        if (best > 0.05 && Number.isFinite(bestT)) {
+          groups[a] = bestA;
+          groups[b] = bestB;
+          cost[a] = chainCost(bestA, w);
+          cost[b] = chainCost(bestB, w);
+          improved = true;
+        }
+      }
+    if (!improved) break;
+  }
+}
+
+/** 동시에 또렷이 보인 조각이 가장 많고(최대 N) 그 조각들이 가장 긴 순간의 조각들 = 확실히 서로 다른 사람들 */
+function seedPieces(solid: Piece[], n: number): Piece[] {
+  let seed: Piece[] = [];
+  let seedScore = -1;
+  const times = [...new Set(solid.flatMap((p) => [p.start + 0.01, (p.start + p.end) / 2]))];
+  for (const t of times) {
+    const live = solid.filter((p) => p.start <= t && p.end >= t).sort((a, b) => b.len - a.len).slice(0, n);
+    const score = live.length * 1e6 + live.reduce((acc, p) => acc + p.len, 0);
+    if (score > seedScore) {
+      seedScore = score;
+      seed = live;
+    }
+  }
+  return seed;
 }
 
 function overlapsInTime(a: Piece, b: Piece): boolean {

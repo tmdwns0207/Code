@@ -112,9 +112,16 @@ export function drawBoxes(ctx: CanvasRenderingContext2D, v: View, items: Overlay
   }
 }
 
-/** 크롭 카메라: 박스가 흔들려도 점프 없이 부드럽게 따라간다 (지수 이동 평균, 약 0.5초 지연) */
+/**
+ * 크롭 카메라: 목표(멤버 박스)를 스프링처럼 부드럽게 따라간다.
+ * - 임계 감쇠 스프링: 출발·멈춤이 부드럽고 지나쳐 되돌아오지 않는다
+ * - 작은 움직임(화면 높이의 3% 이내)은 무시해 화면이 잔떨림 없이 서 있다
+ */
 export class Camera {
   cam: Cam | null = null;
+  private vel = { cx: 0, cy: 0, vh: 0 };
+  /** 반응 시간(초): 작을수록 빨리 따라감 */
+  constructor(private readonly smoothTime = 0.3) {}
 
   target(b: Box, cw: number, ch: number, W: number, H: number, zoom = 1.4): Cam {
     let vh = Math.max(b.h * zoom, 180);
@@ -134,20 +141,42 @@ export class Camera {
     if (!target) return this.cam;
     if (!this.cam) {
       this.cam = { ...target };
+      this.vel = { cx: 0, cy: 0, vh: 0 };
       return this.cam;
     }
-    const a = 1 - Math.exp(-Math.max(0, Math.min(dt, 0.25)) / 0.18);
-    this.cam = {
-      cx: this.cam.cx + (target.cx - this.cam.cx) * a,
-      cy: this.cam.cy + (target.cy - this.cam.cy) * a,
-      vh: this.cam.vh + (target.vh - this.cam.vh) * a,
-    };
+    const d = Math.max(0, Math.min(dt, 0.1));
+    const c = this.cam;
+    // 큰 점프(다른 사람으로 바뀜, 화면 전환)는 바로 옮긴다
+    if (Math.hypot(target.cx - c.cx, target.cy - c.cy) > c.vh * 1.2) {
+      this.cam = { ...target };
+      this.vel = { cx: 0, cy: 0, vh: 0 };
+      return this.cam;
+    }
+    const dead = c.vh * 0.03;
+    const goal = (cur: number, tgt: number, dz: number) => (Math.abs(tgt - cur) <= dz ? cur : tgt - Math.sign(tgt - cur) * dz);
+    const nx = smoothDamp(c.cx, goal(c.cx, target.cx, dead), this.vel.cx, this.smoothTime, d);
+    const ny = smoothDamp(c.cy, goal(c.cy, target.cy, dead), this.vel.cy, this.smoothTime, d);
+    const nh = smoothDamp(c.vh, goal(c.vh, target.vh, c.vh * 0.04), this.vel.vh, this.smoothTime * 1.6, d);
+    this.vel = { cx: nx[1], cy: ny[1], vh: nh[1] };
+    this.cam = { cx: nx[0], cy: ny[0], vh: nh[0] };
     return this.cam;
   }
 
   reset() {
     this.cam = null;
+    this.vel = { cx: 0, cy: 0, vh: 0 };
   }
+}
+
+/** 임계 감쇠 스프링 한 걸음 (게임 카메라에서 흔히 쓰는 SmoothDamp). [새 위치, 새 속도] */
+export function smoothDamp(cur: number, target: number, vel: number, smoothTime: number, dt: number): [number, number] {
+  const omega = 2 / Math.max(1e-4, smoothTime);
+  const x = omega * dt;
+  const exp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const change = cur - target;
+  const temp = (vel + omega * change) * dt;
+  const newVel = (vel - omega * temp) * exp;
+  return [target + (change + temp) * exp, newVel];
 }
 
 export interface MiniPoint {

@@ -223,7 +223,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
         const cropId = L.wide ? null : L.s.selected;
         let view = fitContain(sc.cw, sc.ch, W, H, L.s.mirror);
         if (cropId !== null) {
-          const b = L.resolver.box(cropId, t);
+          const b = L.resolver.smoothBox(cropId, t);
           const cam = stageCam.current.update(b ? stageCam.current.target(b, sc.cw, sc.ch, W, H) : null, dt);
           if (cam) view = cropView(sc.cw, sc.ch, cam, L.s.mirror);
         }
@@ -235,7 +235,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
       const cc = closeRef.current && fitCanvas(closeRef.current);
       if (cc) {
         const id = L.followId;
-        const b = id !== null ? L.resolver.box(id, t) : null;
+        const b = id !== null ? L.resolver.smoothBox(id, t) : null;
         const cam = closeCam.current.update(b ? closeCam.current.target(b, cc.cw, cc.ch, W, H, 1.25) : null, dt);
         const view = cam ? cropView(cc.cw, cc.ch, cam, L.s.mirror) : fitContain(cc.cw, cc.ch, W, H, L.s.mirror);
         drawFrame(cc.ctx, view, src, W, H);

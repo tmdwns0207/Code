@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from .appearance import DEFAULT_WEIGHTS, FEAT_LEN, feat_distance, part_weights
+from .appearance import BINS, DEFAULT_WEIGHTS, FEAT_LEN, PARTS, feat_distance, part_weights
 
 INF = math.inf
 
@@ -271,25 +271,95 @@ def chain_cost(ps: list[Piece], w) -> float:
     return c
 
 
+def _link(p: Piece | None, q: Piece | None) -> float:
+    if p is None or q is None:
+        return 0.0
+    if overlaps_in_time(p, q):
+        return INF
+    m = motion_cost(p, q)
+    return m if m != INF else BROKEN
+
+
+def _app_total(ps: list[Piece], w) -> float:
+    """겉모습 비용 (chain_cost 의 겉모습 부분과 같음), numpy 로 한꺼번에"""
+    good = [p for p in ps if p.feat is not None and not p.contact and p.length >= 3]
+    if not good:
+        return 0.0
+    X = np.array([p.feat for p in good], dtype=np.float64)
+    L = np.array([p.length for p in good], dtype=np.float64)
+    mean = (X * L[:, None]).sum(0) / L.sum()
+    num = np.zeros(len(good))
+    den = np.zeros(len(good))
+    for k in range(PARTS):
+        xa = X[:, k * BINS : (k + 1) * BINS]
+        mb = mean[k * BINS : (k + 1) * BINS]
+        sa = xa.sum(1)
+        sb = mb.sum()
+        if sb < 1e-6:
+            continue
+        ok = sa >= 1e-6
+        bc = np.sqrt(np.clip(xa, 0, None) * np.clip(mb, 0, None)).sum(1)
+        d = np.maximum(0.0, 1.0 - bc / np.sqrt(np.maximum(sa, 1e-12) * sb))
+        num += np.where(ok, d * w[k], 0.0)
+        den += np.where(ok, w[k], 0.0)
+    dist = np.where(den > 0, num / np.maximum(den, 1e-12), 0.3)
+    return float((dist * np.minimum(L, 30) * 0.3).sum())
+
+
 def repair_swaps(groups: list[list[Piece]], w) -> None:
-    """두 사람의 "어느 순간 이후" 조각을 통째로 맞바꿔 보고 전체 비용이 줄면 바꾼다 (최대 6바퀴)"""
-    cost = [chain_cost(g, w) for g in groups]
+    """교차 지점 바로잡기 (앱의 repairSwaps 와 같은 방식).
+    두 사람 사이에서 [t1, t2) 구간 조각을 맞바꿔 보고 전체 비용이 줄면 바꾼다.
+    t2 = 끝이면 "어느 순간 이후 통째로", 다음 경계 1~4개면 "그 사이만"(잠깐 바뀌었다 돌아온 경우).
+    """
+    window = 4
+
+    def lower(ps: list[Piece], t: float) -> int:
+        lo, hi = 0, len(ps)
+        while lo < hi:
+            mid = (lo + hi) >> 1
+            if ps[mid].start < t:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo
+
+    def edge(P, seg, s0, s1, N) -> float:
+        return _link(P, N) if s0 == s1 else _link(P, seg[s0]) + _link(seg[s1 - 1], N)
+
     for _ in range(6):
         improved = False
         for a in range(len(groups)):
             for b in range(a + 1, len(groups)):
-                times = sorted({p.start for p in groups[a] + groups[b]})[1:]
-                best, best_t, best_a, best_b = 0.0, None, None, None
-                for t in times:
-                    na = [p for p in groups[a] if p.start < t] + [p for p in groups[b] if p.start >= t]
-                    nb = [p for p in groups[b] if p.start < t] + [p for p in groups[a] if p.start >= t]
-                    gain = cost[a] + cost[b] - (chain_cost(na, w) + chain_cost(nb, w))
-                    if gain > best + 1e-6:
-                        best, best_t, best_a, best_b = gain, t, na, nb
-                if best > 0.05 and best_t is not None:
-                    groups[a], groups[b] = best_a, best_b
-                    cost[a], cost[b] = chain_cost(best_a, w), chain_cost(best_b, w)
-                    improved = True
+                A = sorted(groups[a], key=lambda p: p.start)
+                B = sorted(groups[b], key=lambda p: p.start)
+                app_now = _app_total(A, w) + _app_total(B, w)
+                times = sorted({p.start for p in A + B})
+                cands = []
+                for i in range(1, len(times)):
+                    t1 = times[i]
+                    a0, b0 = lower(A, t1), lower(B, t1)
+                    for t2 in [INF] + times[i + 1 : i + 1 + window]:
+                        a1 = len(A) if t2 == INF else lower(A, t2)
+                        b1 = len(B) if t2 == INF else lower(B, t2)
+                        if a0 == a1 and b0 == b1:
+                            continue
+                        def at(ps, k):
+                            return ps[k] if 0 <= k < len(ps) else None
+                        m_before = edge(at(A, a0 - 1), A, a0, a1, at(A, a1)) + edge(at(B, b0 - 1), B, b0, b1, at(B, b1))
+                        m_after = edge(at(A, a0 - 1), B, b0, b1, at(A, a1)) + edge(at(B, b0 - 1), A, a0, a1, at(B, b1))
+                        if m_after == INF:
+                            continue
+                        na = A[:a0] + B[b0:b1] + A[a1:]
+                        nb = B[:b0] + A[a0:a1] + B[b1:]
+                        gain = m_before - m_after + app_now - (_app_total(na, w) + _app_total(nb, w))
+                        if gain > 0.05:
+                            cands.append((gain, na, nb))
+                cands.sort(key=lambda c: -c[0])
+                for _, na, nb in cands:
+                    if chain_cost(na, w) != INF and chain_cost(nb, w) != INF:
+                        groups[a], groups[b] = na, nb
+                        improved = True
+                        break
         if not improved:
             break
 

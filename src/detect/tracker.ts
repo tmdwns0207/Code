@@ -677,40 +677,95 @@ function chainCost(ps: Piece[], w: readonly number[]): number {
   return c;
 }
 
+/** 이어지는 두 조각 사이 움직임 비용 (겹치면 불가, 이어질 수 없으면 벌점) */
+function linkCost(p: Piece | undefined, q: Piece | undefined): number {
+  if (!p || !q) return 0;
+  if (overlapsInTime(p, q)) return Infinity;
+  const m = motionCost(p, q);
+  return Number.isFinite(m) ? m : BROKEN;
+}
+
+/** 이 사람(조각 목록)의 평균 겉모습 */
+function meanFeat(ps: Piece[]): Float32Array | null {
+  let wsum = 0;
+  const mean = new Float32Array(FEAT_LEN);
+  for (const p of ps)
+    if (p.feat && !p.contact && p.len >= 3) {
+      for (let i = 0; i < FEAT_LEN; i++) mean[i] += p.feat[i] * p.len;
+      wsum += p.len;
+    }
+  if (!wsum) return null;
+  for (let i = 0; i < FEAT_LEN; i++) mean[i] /= wsum;
+  return mean;
+}
+
+function lowerBound(ps: Piece[], t: number): number {
+  let lo = 0;
+  let hi = ps.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ps[mid].start < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /**
- * 두 사람의 "어느 순간 이후" 조각을 통째로 맞바꿔 보고, 전체 비용이 줄면 바꾼다(교차하며 이름이 뒤바뀐 곳 바로잡기).
- * 바꿀 순간 후보는 조각이 시작하는 시각들. 더 나아지지 않을 때까지 반복(최대 6바퀴).
+ * 교차 지점 바로잡기: 두 사람 사이에서 [t1, t2) 구간의 조각을 맞바꿔 보고 전체 비용이 줄면 바꾼다.
+ * - t2 = 끝이면 "어느 순간 이후 통째로" (교차하며 이름이 뒤바뀐 채 이어진 경우)
+ * - t2 = 다음 경계 1~4개면 "그 사이만" (교차하며 잠깐 바뀌었다 돌아온 경우)
+ * 빠르게 고르기 위해 후보마다 바뀌는 경계의 움직임 비용과 옮겨지는 조각의 겉모습 차이만 계산하고,
+ * 고른 후보는 전체 비용으로 다시 확인한 뒤 적용한다. 더 나아지지 않을 때까지 반복(최대 6바퀴).
  */
 export function repairSwaps(groups: Piece[][], w: readonly number[]): void {
-  const cost = groups.map((g) => chainCost(g, w));
+  const WINDOW = 4;
+  /** 겉모습 비용: 조각들의 평균 겉모습과 각 조각의 차이 (chainCost의 겉모습 부분과 같음) */
+  const appTotal = (ps: Piece[]) => {
+    const f = meanFeat(ps);
+    if (!f) return 0;
+    let c = 0;
+    for (const p of ps) if (p.feat && !p.contact && p.len >= 3) c += featDistance(f, p.feat, w) * Math.min(p.len, 30) * 0.3;
+    return c;
+  };
   for (let round = 0; round < 6; round++) {
     let improved = false;
     for (let a = 0; a < groups.length; a++)
       for (let b = a + 1; b < groups.length; b++) {
-        const times = [...new Set([...groups[a], ...groups[b]].map((p) => p.start))].sort((x, y) => x - y).slice(1);
-        let best = 0;
-        let bestT = NaN;
-        let bestA: Piece[] = [];
-        let bestB: Piece[] = [];
-        for (const t of times) {
-          const na = [...groups[a].filter((p) => p.start < t), ...groups[b].filter((p) => p.start >= t)];
-          const nb = [...groups[b].filter((p) => p.start < t), ...groups[a].filter((p) => p.start >= t)];
-          const ca = chainCost(na, w);
-          const cb = chainCost(nb, w);
-          const gain = cost[a] + cost[b] - (ca + cb);
-          if (gain > best + 1e-6) {
-            best = gain;
-            bestT = t;
-            bestA = na;
-            bestB = nb;
+        const A = [...groups[a]].sort((x, y) => x.start - y.start);
+        const B = [...groups[b]].sort((x, y) => x.start - y.start);
+        const appNow = appTotal(A) + appTotal(B);
+        // 앞 조각 P → 구간 조각들 → 뒤 조각 N 의 경계 움직임 비용 (구간 안쪽 연결은 그대로 따라간다)
+        const edge = (P: Piece | undefined, seg: Piece[], s0: number, s1: number, N: Piece | undefined) =>
+          s0 === s1 ? linkCost(P, N) : linkCost(P, seg[s0]) + linkCost(seg[s1 - 1], N);
+        const times = [...new Set([...A, ...B].map((p) => p.start))].sort((x, y) => x - y);
+        const cands: { gain: number; na: Piece[]; nb: Piece[] }[] = [];
+        for (let i = 1; i < times.length; i++) {
+          const t1 = times[i];
+          const a0 = lowerBound(A, t1);
+          const b0 = lowerBound(B, t1);
+          const ends = [Infinity, ...times.slice(i + 1, i + 1 + WINDOW)];
+          for (const t2 of ends) {
+            const a1 = t2 === Infinity ? A.length : lowerBound(A, t2);
+            const b1 = t2 === Infinity ? B.length : lowerBound(B, t2);
+            if (a0 === a1 && b0 === b1) continue;
+            const mBefore = edge(A[a0 - 1], A, a0, a1, A[a1]) + edge(B[b0 - 1], B, b0, b1, B[b1]);
+            const mAfter = edge(A[a0 - 1], B, b0, b1, A[a1]) + edge(B[b0 - 1], A, a0, a1, B[b1]);
+            if (!Number.isFinite(mAfter)) continue;
+            const na = [...A.slice(0, a0), ...B.slice(b0, b1), ...A.slice(a1)];
+            const nb = [...B.slice(0, b0), ...A.slice(a0, a1), ...B.slice(b1)];
+            const gain = mBefore - mAfter + appNow - (appTotal(na) + appTotal(nb));
+            if (gain > 0.05) cands.push({ gain, na, nb });
           }
         }
-        if (best > 0.05 && Number.isFinite(bestT)) {
-          groups[a] = bestA;
-          groups[b] = bestB;
-          cost[a] = chainCost(bestA, w);
-          cost[b] = chainCost(bestB, w);
-          improved = true;
+        // 가장 이득이 큰 후보부터, 떨어진 조각끼리 시간이 겹치지 않는지 전체로 확인하고 적용
+        cands.sort((x, y) => y.gain - x.gain);
+        for (const c of cands) {
+          if (Number.isFinite(chainCost(c.na, w)) && Number.isFinite(chainCost(c.nb, w))) {
+            groups[a] = c.na;
+            groups[b] = c.nb;
+            improved = true;
+            break;
+          }
         }
       }
     if (!improved) break;

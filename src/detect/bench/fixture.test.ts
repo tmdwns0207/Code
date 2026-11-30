@@ -33,4 +33,4 @@ it.skipIf(!process.env.GEN_FIXTURES)('서버 비교용 조각 데이터', () => 
     out.push({ name: sc.name, n: sc.members.length, pieces, groupOf });
   }
   writeFileSync('server/tests/fixtures/pieces.json', JSON.stringify(out));
-});
+}, 120_000);

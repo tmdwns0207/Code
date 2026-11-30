@@ -28,11 +28,11 @@ export interface EngineConfig {
   /** GPU를 써 볼지 (false면 CPU만) */
   tryGpu: boolean;
   stage?: Stage;
-  /** 어두운 프레임 밝기 보정 (실험 중, 기본 끔) */
+  /** 어두운 프레임 밝기 보정 (기본 켬) */
   lowLight?: boolean;
-  /** (실험용) 보정 세기 */
+  /** (비교용) 보정 세기 */
   boostOptions?: import('./lowlight').BoostOptions;
-  /** 어두운 프레임은 원본과 보정본을 둘 다 검출해 합친다 */
+  /** 어두운 프레임은 원본과 보정본을 둘 다 검출해 합친다 (기본 켬, false면 보정본만) */
   union?: boolean;
 }
 
@@ -140,10 +140,10 @@ export class Engine {
     // 어두우면 검출 전에 밝기 보정 (옷 색 특징도 보정한 화면에서 잰다)
     let img: ImageData | null = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const stats = lightStats(img.data);
-    // 실험 중: 밝기 보정은 측정에서 검출이 오히려 줄어 기본은 끔 (cfg.lowLight === true 일 때만)
-    this.boost = this.cfg.lowLight === true ? smoothBoost(this.boost, boostFor(stats, this.cfg.boostOptions)) : null;
-    // 합치기 방식: 보정 전 원본으로 먼저 검출
-    const orig = this.boost && this.cfg.union ? this.det.detect(canvas as DetectableCanvas).detections : null;
+    // 보정한 화면만 쓰면 잡음이 커져 오히려 놓치는 사람이 생기므로(측정: 61%→39%),
+    // 어두운 프레임은 원본과 보정본을 둘 다 검출해 합친다(측정: 매우 어두운 영상 43%→55%)
+    this.boost = this.cfg.lowLight === false ? null : smoothBoost(this.boost, boostFor(stats, this.cfg.boostOptions));
+    const orig = this.boost && this.cfg.union !== false ? this.det.detect(canvas as DetectableCanvas).detections : null;
     const dark = !!this.boost;
     if (this.boost) {
       applyBoost(img.data, this.boost);

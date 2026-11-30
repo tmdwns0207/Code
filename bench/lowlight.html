@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- 개발용: 어두운 영상 보정 비교 (npm run dev 후 /bench/lowlight.html). 배포 빌드에는 들어가지 않음 -->
+<!-- 개발용: 어두운 영상 보정 비교 (npm run dev 후 /bench/lowlight.html). 배포 빌드에는 들어가지 않음
+     run(false) = 보정 없음, run(true, 0.4, { union: false }) = 보정본만, run(true) = 원본+보정본 합치기(앱 기본) -->
 <html><head><meta charset="utf-8"><base href="/"><title>저조도 비교</title></head>
 <body><input type="file" id="f" accept="video/*"><script type="module">
 import { Engine } from '/src/detect/engine.ts';

@@ -7,6 +7,7 @@
 // - 추적: 결과를 시간 순서대로 다시 맞춰 추적기에 넣는다 (멤버가 맞닿으면 0.1초 간격으로 촘촘하게).
 
 import type { Stage, TrackSample } from '../core/types';
+import { dropAudience } from './audience';
 import type { EngineConfig } from './engine';
 import type { Quality } from './quality';
 import { CutDetector, frameSignature } from './scene';
@@ -479,7 +480,8 @@ export async function analyzeVideo(
         const r = done.get(consumeId)!;
         done.delete(consumeId);
         consumeId++;
-        tracker.update(r.t, r.dets, { cut: r.cut });
+        // 관객(화면 아래 잘린 앞줄 머리, 카메라 바로 앞 사람)은 추적에서 뺀다
+        tracker.update(r.t, dropAudience(r.dets, W, H), { cut: r.cut });
         lastPeople = r.dets.length;
         const now = performance.now();
         if (now - lastUi > 200) {

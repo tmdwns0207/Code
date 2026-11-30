@@ -8,6 +8,7 @@ import { findMoments } from '../core/moments';
 import { makeStageFilter } from '../core/stage';
 import { PartBar } from '../components/PartBar';
 import { makeThumbs, type ThumbRequest } from '../detect/thumbs';
+import { audienceTrackIds } from '../detect/audience';
 import { makeBeatGrid } from '../core/beats';
 import { fmtTime, josa, parseTime } from '../core/format';
 import { hasTrackData, memberCoverage, memberName, memberSide, nextFreeColor, nextManualId, PALETTE, shortTrackIds, suggestMergeTarget, visibleMembers } from '../core/members';
@@ -80,6 +81,21 @@ export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecor
   const [bpmText, setBpmText] = useState(a.beats ? String(a.beats.bpm) : '');
   const [firstText, setFirstText] = useState(a.beats ? String(a.beats.countOneAt) : '0');
   const hidden = a.members.filter((m) => m.hidden);
+  // 이미 분석한 결과에서 관객으로 보이는 ID (아직 빼지 않은 것)
+  const audienceIds = useMemo(
+    () => (hasTrackData(a) ? audienceTrackIds(a.tracks.data, a.project.video.height).filter((id) => !a.members.find((m) => m.trackId === id)?.hidden) : []),
+    // eslint 없음: 추적 결과·숨김이 바뀔 때만
+    [a.tracks, a.members, a.project.video.height],
+  );
+  function hideAudience() {
+    setA((x) => {
+      const have = new Set(x.members.map((m) => m.trackId));
+      const members = x.members.map((m) => (audienceIds.includes(m.trackId) ? { ...m, hidden: true } : m));
+      for (const id of audienceIds) if (!have.has(id)) members.push({ trackId: id, name: '', color: '#8C929C', hidden: true });
+      return { ...x, members };
+    });
+    setStageNote(`관객으로 보이는 ID ${audienceIds.join(', ')}을(를) 멤버에서 뺐어요. 아래 "뺀 것"에서 되돌릴 수 있어요.`);
+  }
   const thumbs = useVideoThumbs(record.isDemo ? null : videoUrl, a);
   const [panel, setPanel] = useState<'review' | 'stage' | null>(null);
   const [stageNote, setStageNote] = useState<string | null>(null);
@@ -213,6 +229,16 @@ export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecor
       )}
 
       {!record.isDemo && record.hasVideo && <AutoDetect record={record} />}
+      {audienceIds.length > 0 && (
+        <div className="card audience-card">
+          <p className="small">
+            <b>관객으로 보이는 ID {audienceIds.join(', ')}</b> — 화면 아래에 머리만 보이거나 카메라 바로 앞에 있는 사람이에요. 멤버 이름이 관객과 섞였다면 "사람 찾기"를 다시 하면 처음부터 관객을 빼고 찾아요.
+          </p>
+          <button className="btn small primary" onClick={hideAudience}>
+            멤버에서 빼기
+          </button>
+        </div>
+      )}
       {a.project.video.youtubeId && (
         <p className="card muted small">
           유튜브 링크로 연 영상은 화면 속 사람을 자동으로 찾을 수 없어요. 아래 <b>+ 멤버 직접 추가</b>로 멤버를 넣고, 파트 타임라인에서 구간마다 누구 파트인지 정해주세요. BPM을 넣으면 8카운트도 쓸 수 있어요.

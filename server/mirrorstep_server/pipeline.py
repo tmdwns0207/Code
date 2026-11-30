@@ -23,6 +23,7 @@ import cv2
 import numpy as np
 
 from .appearance import FEAT_LEN, box_feature, rect_feature
+from .audience import audience_mask
 from .grouping import Piece, estimate_members, group_by_members, to_tracks
 
 log = logging.getLogger("mirrorstep")
@@ -220,10 +221,16 @@ def track_people(video_path: Path, opts: Options, progress: ProgressFn, cancelle
             kps = res.keypoints
             kxy = kps.xy.cpu().numpy() if kps is not None else None
             kcf = kps.conf.cpu().numpy() if kps is not None and kps.conf is not None else None
+            posed = []
             for i in range(len(ids)):
                 x1, y1, x2, y2 = (float(v) for v in xyxy[i])
-                box = [x1, y1, x2 - x1, y2 - y1]
-                box, torso = _box_from_pose(box, kxy[i] if kxy is not None else None, kcf[i] if kcf is not None else None)
+                posed.append(_box_from_pose([x1, y1, x2 - x1, y2 - y1], kxy[i] if kxy is not None else None, kcf[i] if kcf is not None else None))
+            # 관객(화면 아래 잘린 앞줄 머리, 카메라 바로 앞 사람)은 무대 영역을 정하지 않아도 뺀다
+            is_audience = audience_mask([p[0] for p in posed], [float(c) for c in conf], H)
+            for i in range(len(ids)):
+                box, torso = posed[i]
+                if is_audience[i]:
+                    continue
                 if on_stage and not on_stage(box[0] + box[2] / 2, box[1] + box[3]):
                     continue
                 if conf[i] >= 0.45:

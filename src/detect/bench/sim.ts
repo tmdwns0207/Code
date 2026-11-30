@@ -12,6 +12,7 @@ import type { Box, TrackSample } from '../../core/types';
 import { BINS, FEAT_LEN, normalize } from '../appearance';
 
 export interface SimDetection {
+  /** 관객이면 음수 */
   x: number;
   y: number;
   w: number;
@@ -43,6 +44,10 @@ export interface Scenario {
   fastSteps: boolean;
   cuts: { from: number; to: number; zoom: number; cx: number; cy: number }[];
   seed: number;
+  /** 화면 아래에 걸친 앞줄 관객 수 (머리·어깨만 보임) */
+  audience?: number;
+  /** 무대 앞(카메라 가까이)에 서 있는 스태프·관객 수 */
+  nearCrowd?: number;
 }
 
 export const SCENARIOS: Scenario[] = [
@@ -66,6 +71,7 @@ export const SCENARIOS: Scenario[] = [
     ],
     seed: 3,
   },
+  { name: '관객 있음', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.4, missRate: 0.05, jitter: 0.02, falsePositives: 0.01, fastSteps: true, cuts: [], seed: 5, audience: 4, nearCrowd: 1 },
   { name: '나쁜 조건', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.7, missRate: 0.12, jitter: 0.04, falsePositives: 0.03, fastSteps: true, cuts: [{ from: 60, to: 70, zoom: 1.7, cx: 900, cy: 640 }], seed: 4 },
 ];
 
@@ -198,6 +204,25 @@ export function simulate(sc: Scenario): SimFrame[] {
       if (box.y < 0 || box.h < 120) for (let k = 0; k < BINS; k++) f[k] = 0;
       dets.push({ ...box, score, feat: normalize(f), gt: p.id });
     });
+    // 관객: 화면 아래에 머리·어깨가 걸친 앞줄, 무대 앞에 선 스태프 (확대 화면에서는 안 보임)
+    if (!cam) {
+      for (let a = 0; a < (sc.audience ?? 0); a++) {
+        const hw = 170 + ((a * 37) % 60);
+        const cx = 240 + a * 430 + Math.sin(t * 0.7 + a) * 25;
+        const top = H * (0.72 + 0.04 * (a % 2)) + Math.sin(t * 1.3 + a * 2) * 10;
+        if (r() < 0.15) continue;
+        const f = normalize(Float32Array.from({ length: FEAT_LEN }, (_, k) => ((k + a * 3) % 7 === 0 ? 0.5 : 0.02) + r() * 0.03));
+        dets.push({ x: cx - hw / 2, y: top, w: hw, h: H - top, score: 0.5 + r() * 0.4, feat: f, gt: -1 - a });
+      }
+      for (let a = 0; a < (sc.nearCrowd ?? 0); a++) {
+        const h = 820;
+        const x = (a % 2 ? W - 260 : 60) + Math.sin(t * 0.3) * 40;
+        const y = H * 0.98 - h - 10;
+        if (r() < 0.2) continue;
+        const f = normalize(Float32Array.from({ length: FEAT_LEN }, (_, k) => ((k + 5 + a) % 5 === 0 ? 0.6 : 0.02) + r() * 0.03));
+        dets.push({ x, y, w: h * 0.35, h, score: 0.6 + r() * 0.3, feat: f, gt: -10 - a });
+      }
+    }
     if (r() < sc.falsePositives * 10) {
       const h = 150 + r() * 250;
       const f = normalize(Float32Array.from({ length: FEAT_LEN }, () => r()));
@@ -217,6 +242,8 @@ export interface Metrics {
   ids: number;
   /** 무대 위에 있는데 그 멤버의 박스가 화면에 안 보인(놓친·끊긴) 시간 비율 — 앱 재생과 같은 보간 기준 */
   lost: number;
+  /** 결과 ID 중 관객을 따라간 것의 개수 */
+  audienceIds: number;
 }
 
 function iouBox(a: Box, b: { x: number; y: number; w: number; h: number }) {
@@ -308,5 +335,18 @@ export function evaluate(frames: SimFrame[], out: Record<string, TrackSample[]>)
     }
   });
   const ids = Object.values(out).filter((s) => s.length >= 5).length;
-  return { correctFollow: visibleTotal ? correct / visibleTotal : 0, idSwitches, ids, lost: onStage ? lostN / onStage : 0 };
+  // 관객을 따라간 결과 ID: 샘플 절반 이상이 관객 검출과 겹침
+  const audDets = new Map<number, SimDetection[]>();
+  for (const f of frames) audDets.set(Math.round(f.t * 100), f.dets.filter((d) => d.gt < 0));
+  let audienceIds = 0;
+  for (const ss of Object.values(out)) {
+    if (ss.length < 5) continue;
+    let hit = 0;
+    for (const s of ss) {
+      const ad = audDets.get(Math.round(s[0] * 100)) ?? [];
+      if (ad.some((d) => iouBox({ x: s[1], y: s[2], w: s[3], h: s[4], conf: 1 }, d) > 0.4)) hit++;
+    }
+    if (hit / ss.length > 0.5) audienceIds++;
+  }
+  return { correctFollow: visibleTotal ? correct / visibleTotal : 0, idSwitches, ids, lost: onStage ? lostN / onStage : 0, audienceIds };
 }

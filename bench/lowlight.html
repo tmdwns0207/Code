@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- 개발용: 어두운 영상 보정 비교 (npm run dev 후 /bench/lowlight.html). 배포 빌드에는 들어가지 않음 -->
+<html><head><meta charset="utf-8"><base href="/"><title>저조도 비교</title></head>
+<body><input type="file" id="f" accept="video/*"><script type="module">
+import { Engine } from '/src/detect/engine.ts';
+window.run = async (lowLight, step = 0.2, extra = {}) => {
+  const file = document.getElementById('f').files[0];
+  const v = document.createElement('video');
+  v.muted = true; v.src = URL.createObjectURL(file);
+  await new Promise((r) => (v.onloadeddata = r));
+  const W = 640, H = Math.round((v.videoHeight / v.videoWidth) * W);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  const eng = new Engine({ quality: 'accurate', detModel: { url: '/mediapipe/person_detector.tflite' }, numPoses: 0, tryGpu: false, lowLight, ...extra,
+    fileset: () => ({ wasmLoaderPath: '/mediapipe/vision_wasm_internal.js', wasmBinaryPath: '/mediapipe/vision_wasm_internal.wasm' }) });
+  const seek = (t) => new Promise((r) => { v.onseeked = r; v.currentTime = t; });
+  await seek(0.1); ctx.drawImage(v, 0, 0, W, H);
+  await eng.init({ canvas: c, ctx, scale: v.videoWidth / W });
+  const counts = []; const top = [];
+  for (let t = 0.1; t < v.duration - 0.2; t += step) {
+    await seek(t); ctx.drawImage(v, 0, 0, W, H);
+    const d = eng.detect({ canvas: c, ctx, scale: v.videoWidth / W });
+    counts.push(d.filter((x) => x.score >= 0.3).length);
+    top.push(d.map((x) => x.score).sort((a, b) => b - a).slice(0, 3));
+  }
+  eng.close();
+  return { counts, top, boosted: eng.boosted };
+};
+window.ready = true;
+</script></body></html>

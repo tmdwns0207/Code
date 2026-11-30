@@ -180,6 +180,20 @@ export class Tracker {
   }
 
   private lastT = -Infinity;
+  /** 최근 프레임들의 가장 높은 검출 점수 (어두워 점수가 전반적으로 낮은 영상 판단용) */
+  private topScores: number[] = [];
+
+  /**
+   * "확실한 검출" 기준. 어두운 영상은 사람이 또렷해도 점수가 낮게 나오므로,
+   * 최근 40프레임에서 프레임마다 가장 높은 점수의 중앙값이 낮으면 기준을 함께 낮춘다(0.28 아래로는 안 내림).
+   */
+  private highThreshold(): number {
+    const base = this.opts.highScore;
+    if (this.topScores.length < 10) return base;
+    const s = [...this.topScores].sort((a, b) => a - b);
+    const med = s[s.length >> 1];
+    return Math.max(Math.min(0.28, base), Math.min(base, med * 0.75));
+  }
 
   update(t: number, detsIn: Detection[], info: { cut?: boolean } = {}): void {
     const o = this.opts;
@@ -194,9 +208,14 @@ export class Tracker {
     this.active = alive;
     if (info.cut) for (const tr of this.active) this.split(tr, false);
 
-    const high = detsIn.filter((d) => d.score >= o.highScore);
+    if (detsIn.length) {
+      this.topScores.push(Math.max(...detsIn.map((d) => d.score)));
+      if (this.topScores.length > 40) this.topScores.shift();
+    }
+    const hs = this.highThreshold();
+    const high = detsIn.filter((d) => d.score >= hs);
     this.counts.push(high.length);
-    const low = detsIn.filter((d) => d.score >= o.lowScore && d.score < o.highScore);
+    const low = detsIn.filter((d) => d.score >= o.lowScore && d.score < hs);
     // 겹친 검출: 색이 섞이므로 트랙 색 갱신에서 뺀다
     const overlapped = (d: Detection) => detsIn.some((e) => e !== d && iou(d, e) > 0.15);
 
@@ -219,12 +238,12 @@ export class Tracker {
         tr.kh.update(d.h);
       }
       // 반쯤 가려진 검출은 박스 폭이 잘려 있어 비율을 갱신하지 않는다
-      if (d.score >= o.highScore) tr.aspect = tr.aspect * 0.8 + (d.w / d.h) * 0.2;
+      if (d.score >= hs) tr.aspect = tr.aspect * 0.8 + (d.w / d.h) * 0.2;
       tr.lastT = t;
       tr.last = d;
       tr.hits++;
       tr.cur.samples.push(sample(t, d));
-      addFeat(tr, d, !overlapped(d) && d.score >= o.highScore);
+      addFeat(tr, d, !overlapped(d) && d.score >= hs);
       matched.add(tr);
     };
 

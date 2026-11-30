@@ -48,6 +48,8 @@ export interface Scenario {
   audience?: number;
   /** 무대 앞(카메라 가까이)에 서 있는 스태프·관객 수 */
   nearCrowd?: number;
+  /** 어두운 정도 0~1: 검출 점수가 낮아지고 색이 어둡게 뭉개진다 */
+  dim?: number;
 }
 
 export const SCENARIOS: Scenario[] = [
@@ -72,6 +74,7 @@ export const SCENARIOS: Scenario[] = [
     seed: 3,
   },
   { name: '관객 있음', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.4, missRate: 0.05, jitter: 0.02, falsePositives: 0.01, fastSteps: true, cuts: [], seed: 5, audience: 4, nearCrowd: 1 },
+  { name: '어두운 조명', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.4, missRate: 0.12, jitter: 0.035, falsePositives: 0.015, fastSteps: true, cuts: [], seed: 6, dim: 0.8 },
   { name: '나쁜 조건', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.7, missRate: 0.12, jitter: 0.04, falsePositives: 0.03, fastSteps: true, cuts: [{ from: 60, to: 70, zoom: 1.7, cx: 900, cy: 640 }], seed: 4 },
 ];
 
@@ -191,6 +194,8 @@ export function simulate(sc: Scenario): SimFrame[] {
           box.x = nx;
         }
       }
+      // 어두우면 점수가 전반적으로 낮다
+      if (sc.dim) score *= 1 - 0.5 * sc.dim;
       const j = sc.jitter * b.h;
       box = { x: box.x + gauss(r) * j, y: box.y + gauss(r) * j, w: box.w * (1 + gauss(r) * sc.jitter), h: box.h * (1 + gauss(r) * sc.jitter), conf: score };
       // 색: 개인 색 + 잡음, 겹치면 앞사람 색이 섞인다
@@ -199,7 +204,9 @@ export function simulate(sc: Scenario): SimFrame[] {
         const of = base.get(occluder)!;
         for (let k = 0; k < FEAT_LEN; k++) f[k] = f[k] * (1 - occ) + of[k] * occ;
       }
-      for (let k = 0; k < FEAT_LEN; k++) f[k] = Math.max(0, f[k] + gauss(r) * 0.04);
+      // 어두우면 색이 검정 쪽으로 뭉개지고 잡음이 커진다
+      if (sc.dim) for (let k = 0; k < FEAT_LEN; k++) f[k] = f[k] * (1 - 0.5 * sc.dim) + (k % BINS === 12 ? 0.5 * sc.dim : 0);
+      for (let k = 0; k < FEAT_LEN; k++) f[k] = Math.max(0, f[k] + gauss(r) * (0.04 + 0.03 * (sc.dim ?? 0)));
       // 머리가 화면 위로 잘리거나(확대) 너무 작으면 머리 부분은 비어 있다
       if (box.y < 0 || box.h < 120) for (let k = 0; k < BINS; k++) f[k] = 0;
       dets.push({ ...box, score, feat: normalize(f), gt: p.id });

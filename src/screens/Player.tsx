@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { go, playSetSong, routes, takeSetAuto, type SetContext } from '../App';
 import { ShareCodeDialog } from '../components/ShareCodeDialog';
 import { LoopPanel, type Draft } from '../components/LoopPanel';
+import { followBox } from '../player/follow';
 import { makeShareCode } from '../library';
 import { IconBack, IconExitFullscreen, IconFullscreen, IconMirror, IconMusic, IconPause, IconPlay, IconRepeat, IconRoute, IconShare } from '../components/Icons';
 import { JobBanner } from '../components/JobBanner';
@@ -177,8 +178,11 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
   const closeCam = useRef(new Camera());
 
   // 그리기에 필요한 최신 값 (rAF 루프에서 읽음)
-  const live = useRef({ s, members, resolver, mapper, followId, wide, a });
-  live.current = { s, members, resolver, mapper, followId, wide, a };
+  /** 따라가기가 다른 사람에게 가 있을 때 바로잡는 중인 멤버 (화면에서 올바른 사람을 눌러 고른다) */
+  const [pickFor, setPickFor] = useState<number | null>(null);
+  const memberIds = useMemo(() => members.map((m) => m.trackId), [members]);
+  const live = useRef({ s, members, memberIds, resolver, mapper, followId, wide, a, pickFor });
+  live.current = { s, members, memberIds, resolver, mapper, followId, wide, a, pickFor };
 
   useEffect(() => {
     stageCam.current.reset();
@@ -220,10 +224,12 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
       // 메인 무대
       const sc = stageRef.current && fitCanvas(stageRef.current);
       if (sc) {
-        const cropId = L.wide ? null : L.s.selected;
+        // 사람 바꾸기 중에는 전체 무대를 보여 준다
+        const cropId = L.wide || L.pickFor !== null ? null : L.s.selected;
         let view = fitContain(sc.cw, sc.ch, W, H, L.s.mirror);
         if (cropId !== null) {
-          const b = L.resolver.smoothBox(cropId, t);
+          // 다른 사람과 붙어 있으면 둘 다 담기게 넓혀서 (헷갈리는 순간 엉뚱한 사람만 비추지 않게)
+          const b = followBox(L.resolver, L.memberIds, cropId, t);
           const cam = stageCam.current.update(b ? stageCam.current.target(b, sc.cw, sc.ch, W, H) : null, dt);
           if (cam) view = cropView(sc.cw, sc.ch, cam, L.s.mirror);
         }
@@ -235,7 +241,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
       const cc = closeRef.current && fitCanvas(closeRef.current);
       if (cc) {
         const id = L.followId;
-        const b = id !== null ? L.resolver.smoothBox(id, t) : null;
+        const b = id !== null ? followBox(L.resolver, L.memberIds, id, t) : null;
         const cam = closeCam.current.update(b ? closeCam.current.target(b, cc.cw, cc.ch, W, H, 1.25) : null, dt);
         const view = cam ? cropView(cc.cw, cc.ch, cam, L.s.mirror) : fitContain(cc.cw, cc.ch, W, H, L.s.mirror);
         drawFrame(cc.ctx, view, src, W, H);
@@ -316,11 +322,62 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
     setRipple({ side, text, id });
     window.setTimeout(() => setRipple((cur) => (cur && cur.id === id ? null : cur)), 650);
   };
+  /** 사람 바꾸기: 화면에서 누른 곳의 사람을 지금부터 이 멤버로 (원본 추적은 그대로, 교환 기록만 더함) */
+  function pickPerson(px: number, py: number, rw: number, rh: number) {
+    const id = pickFor;
+    if (id === null) return;
+    const t = engine.clock.currentTime();
+    // 전체 무대 화면 좌표 → 영상 좌표 (거울이면 좌우 반대)
+    const v = fitContain(rw, rh, W, H, s.mirror);
+    const sx = s.mirror ? rw - px : px;
+    const x = (sx - v.ox) / v.s;
+    const y = (py - v.oy) / v.s;
+    // 누른 곳을 담은 박스 중 가장 작은 것 (멤버 아닌 ID도 고를 수 있음)
+    let hit: number | null = null;
+    let area = Infinity;
+    for (const k of Object.keys(a.tracks.data).map(Number)) {
+      const b = resolver.box(k, t);
+      if (!b || x < b.x || x > b.x + b.w || y < b.y || y > b.y + b.h) continue;
+      if (b.w * b.h < area) {
+        area = b.w * b.h;
+        hit = k;
+      }
+    }
+    const who = memberName(byId.get(id), id);
+    if (hit === null) {
+      showToast('사람 박스를 눌러주세요');
+      return;
+    }
+    setPickFor(null);
+    if (hit === id) {
+      showToast(`이 사람이 이미 ${who}예요`);
+      return;
+    }
+    update((r) => ({ ...r, analysis: { ...r.analysis, idFixes: [...r.analysis.idFixes, { at: Math.round(t * 100) / 100, swap: [id, hit!] as [number, number] }] } }));
+    showToast(`${fmtTime(t)}부터 이 사람을 ${who}(으)로 바꿨어요. 멤버·파트 화면의 교환 기록에서 되돌릴 수 있어요.`);
+  }
+  const startPick = (id: number) => {
+    if (!engine.clock.paused) void engine.togglePlay();
+    setPickFor(id);
+  };
+  const pickBar = pickFor !== null && (
+    <div className="pick-bar" role="status">
+      <span>올바른 {memberName(byId.get(pickFor), pickFor)}을(를) 화면에서 눌러주세요</span>
+      <button className="btn small ghost" onClick={() => setPickFor(null)}>
+        취소
+      </button>
+    </div>
+  );
+
   const stageGestures = {
     onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
       if ((e.target as HTMLElement).closest('button,select,label,a')) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       const rect = e.currentTarget.getBoundingClientRect();
+      if (pickFor !== null) {
+        pickPerson(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+        return;
+      }
       const fx = (e.clientX - rect.left) / rect.width;
       const now = performance.now();
       const prev = tapRef.current;
@@ -848,6 +905,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
             {countInEl}
             {rippleEl}
             <div className="badge dark tl">전체 무대 · {s.rate}x</div>
+            {pickBar}
             <button className="count-box wide-count" onClick={calibrateOne} title="누르면 지금 박을 1로 맞춰요">
               <div ref={countRef} className="count-big" />
               <div ref={nextCountRef} className="count-next" />
@@ -868,6 +926,11 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
                     </select>
                   </label>
                   <div className="close-caption small">{closeCaption}</div>
+                  {followId !== null && pickFor === null && (
+                    <button className="badge dark swap-person close-swap" onClick={() => startPick(followId)} title="따라가는 사람이 틀렸으면 눌러서 바로잡기">
+                      사람 바꾸기
+                    </button>
+                  )}
                 </>
               ) : (
                 setCtx ? (
@@ -1008,7 +1071,13 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
         <div className="stage-badges">
           {s.mirror && <span className="badge lime">거울모드</span>}
           <span className="badge dark">{s.rate}x</span>
+          {hasTracks && s.selected !== null && pickFor === null && (
+            <button className="badge dark swap-person" onClick={() => startPick(s.selected!)} title="따라가는 사람이 틀렸으면 눌러서 바로잡기">
+              사람 바꾸기
+            </button>
+          )}
         </div>
+        {pickBar}
         <button className="count-box" onClick={calibrateOne} title="누르면 지금 박을 1로 맞춰요" aria-label="카운트 (누르면 지금 박을 1로)">
           <div ref={countRef} className="count-big" />
           <div ref={nextCountRef} className="count-next" />

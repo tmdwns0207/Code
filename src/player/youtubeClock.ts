@@ -269,7 +269,8 @@ export class YouTubeClock implements Clock {
       this.rate = info.playbackRate;
     }
     if (typeof info.playerState === 'number') this.onState(info.playerState);
-    if (typeof info.currentTime === 'number') {
+    // 끝난 뒤에는 끝 위치를 유지 (유튜브는 길이를 반올림해 알려줘 조금 앞 시간을 보냄)
+    if (typeof info.currentTime === 'number' && this.state !== S.ended) {
       const now = performance.now();
       const st = this.seekTarget;
       if (st) {

@@ -3,8 +3,9 @@ import { Home } from './screens/Home';
 import { PlayerScreen } from './screens/Player';
 import { SetupScreen } from './screens/Setup';
 import { useProject } from './useProject';
+import type { Setlist } from './core/types';
 
-type Route = { name: 'home' } | { name: 'setup'; id: string } | { name: 'play'; id: string };
+type Route = { name: 'home' } | { name: 'setup'; id: string } | { name: 'play'; id: string } | { name: 'set'; setId: string; index: number };
 
 // 주소 형식: #setup-<프로젝트ID>, #play-<프로젝트ID>, 비어 있으면 처음 화면
 // (웹 링크에서는 '#' 뒤에 영문·숫자·하이픈만 쓸 수 있어 이 형식을 쓴다)
@@ -12,6 +13,8 @@ function parseHash(): Route {
   const h = window.location.hash.replace(/^#/, '');
   const m = h.match(/^(setup|play)-([A-Za-z0-9-]+)$/);
   if (m) return { name: m[1] as 'setup' | 'play', id: m[2] };
+  const sm = h.match(/^set-([A-Za-z0-9-]+)-(\d+)$/);
+  if (sm) return { name: 'set', setId: sm[1], index: Number(sm[2]) };
   return { name: 'home' };
 }
 
@@ -19,10 +22,33 @@ export const routes = {
   home: '',
   setup: (id: string) => `setup-${id}`,
   play: (id: string) => `play-${id}`,
+  /** 세트리스트의 i번째 곡 (0부터) */
+  set: (setId: string, i: number) => `set-${setId}-${i}`,
 };
 
 export function go(hash: string) {
   window.location.hash = hash;
+}
+
+const AUTO_KEY = 'mirrorstep:set-auto';
+/** 세트리스트 곡으로 이동하면서 처음부터 바로 재생하게 표시 */
+export function playSetSong(setId: string, i: number) {
+  try {
+    sessionStorage.setItem(AUTO_KEY, `${setId}-${i}`);
+  } catch {
+    /* 저장 불가 환경 */
+  }
+  go(routes.set(setId, i));
+}
+/** 이 곡을 자동 재생해야 하는지 (한 번만) */
+export function takeSetAuto(setId: string, i: number): boolean {
+  try {
+    if (sessionStorage.getItem(AUTO_KEY) !== `${setId}-${i}`) return false;
+    sessionStorage.removeItem(AUTO_KEY);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function App() {
@@ -34,10 +60,50 @@ export function App() {
   }, []);
 
   if (route.name === 'home') return <Home />;
+  if (route.name === 'set') return <SetRoute key={`${route.setId}-${route.index}`} setId={route.setId} index={route.index} />;
   return <ProjectRoute key={route.id} id={route.id} screen={route.name} />;
 }
 
-function ProjectRoute({ id, screen }: { id: string; screen: 'setup' | 'play' }) {
+/** 세트리스트 이어 재생: i번째 곡을 연습 화면으로 열고, 앞뒤 곡 정보를 넘긴다 */
+function SetRoute({ setId, index }: { setId: string; index: number }) {
+  const [ctx, setCtx] = useState<SetContext | null | 'missing'>(null);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const { getSetlist, getProject } = await import('./core/storage');
+      const sl = await getSetlist(setId);
+      if (!sl) return alive && setCtx('missing');
+      const recs = await Promise.all(sl.items.map((id) => getProject(id)));
+      const songs = sl.items.flatMap((id, i) => (recs[i] ? [{ id, title: recs[i]!.analysis.project.title }] : []));
+      if (!alive) return;
+      if (!songs.length) return setCtx('missing');
+      setCtx({ setlist: sl, songs, index: Math.min(index, songs.length - 1) });
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [setId, index]);
+  if (ctx === null) return <div className="center-msg">불러오는 중…</div>;
+  if (ctx === 'missing')
+    return (
+      <div className="center-msg">
+        <p>세트리스트를 찾을 수 없거나 곡이 없어요.</p>
+        <button className="btn" onClick={() => go(routes.home)}>
+          처음으로
+        </button>
+      </div>
+    );
+  const song = ctx.songs[ctx.index];
+  return <ProjectRoute key={song.id} id={song.id} screen="play" setCtx={ctx} />;
+}
+
+export interface SetContext {
+  setlist: Setlist;
+  songs: { id: string; title: string }[];
+  index: number;
+}
+
+function ProjectRoute({ id, screen, setCtx }: { id: string; screen: 'setup' | 'play'; setCtx?: SetContext }) {
   const p = useProject(id);
   if (p.state.status === 'loading') return <div className="center-msg">불러오는 중…</div>;
   if (p.state.status === 'missing')
@@ -68,7 +134,7 @@ function ProjectRoute({ id, screen }: { id: string; screen: 'setup' | 'play' }) 
       {screen === 'setup' ? (
         <SetupScreen record={record} update={p.update} videoUrl={p.videoUrl} />
       ) : (
-        <PlayerScreen record={record} update={p.update} videoUrl={p.videoUrl} attachVideo={p.attachVideo} videoError={p.sync.videoError} />
+        <PlayerScreen record={record} update={p.update} videoUrl={p.videoUrl} attachVideo={p.attachVideo} videoError={p.sync.videoError} setCtx={setCtx} />
       )}
     </>
   );

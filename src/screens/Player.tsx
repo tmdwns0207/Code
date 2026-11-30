@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { go, routes } from '../App';
+import { go, playSetSong, routes, takeSetAuto, type SetContext } from '../App';
+import { ShareCodeDialog } from '../components/ShareCodeDialog';
+import { makeShareCode } from '../library';
 import { IconBack, IconExitFullscreen, IconFullscreen, IconMirror, IconMusic, IconPause, IconPlay, IconRepeat, IconRoute, IconShare } from '../components/Icons';
 import { JobBanner } from '../components/JobBanner';
 import { Timeline } from '../components/Timeline';
@@ -50,29 +52,35 @@ export function PlayerScreen({
   videoUrl,
   attachVideo,
   videoError,
+  setCtx,
 }: {
   record: ProjectRecord;
   update: Update;
   videoUrl: string | null;
   attachVideo: (f: File) => Promise<void>;
   videoError?: string | null;
+  setCtx?: SetContext;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [engine, setEngine] = useState<PlayerEngine | null>(null);
   const [videoReady, setVideoReady] = useState(false);
   const duration = record.analysis.project.video.duration;
   const youtubeId = record.analysis.project.video.youtubeId;
+  // 세트리스트에서 넘어온 곡: 처음부터 바로 재생
+  const [setAuto] = useState(() => (setCtx ? takeSetAuto(setCtx.setlist.id, setCtx.index) : false));
+  const resume = setAuto ? { ...(record.playback ?? { rate: 1, mirror: true, selected: null }), t: 0, loop: null, loopOn: false } : record.playback;
 
   useEffect(() => {
     let e: PlayerEngine | null = null;
     if (youtubeId) {
-      e = new PlayerEngine(new YouTubeClock(youtubeId, duration), record.analysis, record.myTrackId, { metronome: false }, record.playback);
+      e = new PlayerEngine(new YouTubeClock(youtubeId, duration), record.analysis, record.myTrackId, { metronome: false }, resume);
     } else if (record.isDemo) {
-      e = new PlayerEngine(new DemoClock(duration), record.analysis, record.myTrackId, { metronome: true }, record.playback);
+      e = new PlayerEngine(new DemoClock(duration), record.analysis, record.myTrackId, { metronome: true }, resume);
     } else if (videoUrl && videoRef.current && videoReady) {
-      e = new PlayerEngine(new VideoClock(videoRef.current), record.analysis, record.myTrackId, { metronome: false }, record.playback);
+      e = new PlayerEngine(new VideoClock(videoRef.current), record.analysis, record.myTrackId, { metronome: false }, resume);
     }
     setEngine(e);
+    if (e && setAuto) void e.togglePlay();
     return () => e?.dispose();
     // 엔진은 영상이 바뀔 때만 새로 만든다. 분석 데이터 변경은 아래 effect에서 전달
     // 유튜브는 길이를 플레이어가 알려줘서 바뀌므로 길이로 다시 만들지 않는다
@@ -130,7 +138,7 @@ export function PlayerScreen({
           </button>
         </div>
       ) : engine ? (
-        <PlayerInner engine={engine} record={record} update={update} />
+        <PlayerInner engine={engine} record={record} update={update} setCtx={setCtx} />
       ) : (
         <div className="center-msg">영상 준비 중…</div>
       )}
@@ -138,7 +146,7 @@ export function PlayerScreen({
   );
 }
 
-function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record: ProjectRecord; update: Update }) {
+function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine; record: ProjectRecord; update: Update; setCtx?: SetContext }) {
   const snap = useSyncExternalStore(engine.subscribe, engine.getSnapshot);
   const { settings: s, time, playing } = snap;
   const a = record.analysis;
@@ -366,6 +374,10 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
       else if (e.key === 'c' || e.key === 'C') engine.toggleCountIn();
       else if (e.key === '?') setHelp((h) => !h);
       else if (e.key === 'l' || e.key === 'L') engine.toggleLoop();
+      else if ((e.key === 'a' || e.key === 'A') && !e.ctrlKey && !e.metaKey) engine.markA();
+      else if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey) engine.markB();
+      else if (e.key === 'n' || e.key === 'N') keyNav.current?.(1);
+      else if (e.key === 'p' || e.key === 'P') keyNav.current?.(-1);
       else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) void fsToggleRef.current();
       else if (e.key === '[' || e.key === ']') {
         const i = RATES.indexOf(engine.settings.rate);
@@ -378,6 +390,8 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
   }, [engine]);
 
   const [help, setHelp] = useState(false);
+  /** 세트리스트 이전·다음 곡 (N·P 키) */
+  const keyNav = useRef<((d: number) => void) | null>(null);
   // 토스트
   const [toast, setToast] = useState<string | null>(null);
   const [toastAt, setToastAt] = useState(0);
@@ -402,7 +416,6 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
     if (!yt) return;
     return yt.onEvent((ev) => {
       if (ev.type === 'ready') {
-        setYtErr(null);
         update((r) => {
           const pj = r.analysis.project;
           const needDur = ev.duration > 0 && Math.abs(pj.video.duration - ev.duration) > 0.5;
@@ -422,7 +435,10 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
       else if (ev.type === 'needTap') {
         setYtTap(true);
         showToast('유튜브 화면의 ▶를 한 번 눌러주세요. 그다음부터는 아래 버튼으로 조작돼요');
-      } else if (ev.type === 'playing') setYtTap(false);
+      } else if (ev.type === 'playing') {
+        setYtTap(false);
+        setYtErr(null);
+      }
     });
   }, [yt, update, showToast]);
   const stageView = yt ? (
@@ -434,6 +450,11 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
           <a className="btn small" href={youTubeWatchUrl(yt.videoId)} target="_blank" rel="noreferrer">
             유튜브에서 열기
           </a>
+          {setCtx && setCtx.index + 1 < setCtx.songs.length && (
+            <button className="btn small primary" onClick={() => playSetSong(setCtx.setlist.id, setCtx.index + 1)}>
+              다음 곡으로 넘기기
+            </button>
+          )}
         </div>
       )}
     </>
@@ -523,6 +544,188 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
   const back = () => go(routes.home);
   const toSetup = () => go(routes.setup(record.id));
 
+  // ───── 구간 반복: A·B 찍기, 저장한 구간 원터치, 이름 바꾸기 ─────
+  const [renaming, setRenaming] = useState<{ i: number; text: string } | null>(null);
+  const commitRename = () => {
+    if (!renaming) return;
+    const name = renaming.text.trim();
+    if (name) update((r) => ({ ...r, analysis: { ...r.analysis, loops: r.analysis.loops.map((l, j) => (j === renaming.i ? { ...l, name } : l)) } }));
+    setRenaming(null);
+  };
+  const abEl = (
+    <div className="ab-row">
+      <button className={`ab-btn${snap.markA !== null ? ' armed' : ''}`} onClick={() => engine.markA()} title="구간 시작 지점 (A 키)">
+        A{snap.markA !== null ? ` ${fmtTime(snap.markA)}` : ''}
+      </button>
+      <button className="ab-btn" onClick={() => engine.markB()} title="구간 끝 지점 (B 키)">
+        B
+      </button>
+      <span className="muted tiny ab-hint">{snap.markA !== null ? '구간이 끝나는 곳에서 B를 누르세요' : '재생하면서 시작에서 A, 끝에서 B → 바로 반복'}</span>
+    </div>
+  );
+  const loopsEl = (a.loops.length > 0 || (s.loopOn && !loopSaved)) && (
+    <div className="loops">
+      {a.loops.map((l, i) => {
+        const on = s.loopOn && s.loop && Math.abs(s.loop.a - l.start) < 0.05 && Math.abs(s.loop.b - l.end) < 0.05;
+        if (renaming?.i === i)
+          return (
+            <span key={i} className="loop-chip on">
+              <input
+                className="loop-name-input"
+                autoFocus
+                value={renaming.text}
+                maxLength={30}
+                aria-label="구간 이름"
+                onChange={(e) => setRenaming({ i, text: e.target.value })}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') commitRename();
+                  if (e.key === 'Escape') setRenaming(null);
+                }}
+              />
+            </span>
+          );
+        return (
+          <span key={i} className={`loop-chip${on ? ' on' : ''}`}>
+            <button onClick={() => engine.setLoop(l.start, l.end)} title="이 구간 반복">
+              {l.name} <span className="muted">{fmtTime(l.start)}–{fmtTime(l.end)}</span>
+            </button>
+            <button className="x" aria-label={`${l.name} 이름 바꾸기`} title="이름 바꾸기" onClick={() => setRenaming({ i, text: l.name })}>
+              ✎
+            </button>
+            <button
+              className="x"
+              aria-label={`${l.name} 삭제`}
+              onClick={() => update((r) => ({ ...r, analysis: { ...r.analysis, loops: r.analysis.loops.filter((_, j) => j !== i) } }))}
+            >
+              ×
+            </button>
+          </span>
+        );
+      })}
+      {s.loopOn && !loopSaved && (
+        <button className="loop-chip add" onClick={saveLoop}>
+          + 지금 구간 저장
+        </button>
+      )}
+    </div>
+  );
+
+  // ───── 공유 코드 ─────
+  const [codeDlg, setCodeDlg] = useState<string | null>(null);
+  const openShareCode = () => void makeShareCode({ project: record }).then((r) => setCodeDlg(r.code));
+  const codeEl = codeDlg && (
+    <ShareCodeDialog
+      code={codeDlg}
+      note={a.project.video.youtubeId ? undefined : '영상 파일로 연 곡이라 받은 사람도 같은 영상 파일이 있어야 해요 (이름·파트·구간만 전달돼요).'}
+      onClose={() => setCodeDlg(null)}
+      extra={
+        canExport ? (
+          <button className="link small" onClick={() => void share()}>
+            분석 파일(JSON)로 내보내기
+          </button>
+        ) : undefined
+      }
+    />
+  );
+
+  // ───── 세트리스트 이어 재생 ─────
+  const [setListOpen, setSetListOpen] = useState(false);
+  const [gapLeft, setGapLeft] = useState<number | null>(null);
+  const nextSong = setCtx && setCtx.index + 1 < setCtx.songs.length ? setCtx.songs[setCtx.index + 1] : null;
+  const goSong = (i: number) => setCtx && playSetSong(setCtx.setlist.id, i);
+  keyNav.current = setCtx
+    ? (d: number) => {
+        const i = setCtx.index + d;
+        if (i >= 0 && i < setCtx.songs.length) goSong(i);
+      }
+    : null;
+  const prevPlaying = useRef(playing);
+  useEffect(() => {
+    const was = prevPlaying.current;
+    prevPlaying.current = playing;
+    if (!setCtx || !was || playing || s.loopOn || s.myPartOnly) return;
+    // 끝까지 간 게 아니라 중간에 멈춘 것 (유튜브는 길이를 반올림해 알려줘서 조금 앞에서 끝남)
+    if (time < duration - 1.5) return;
+    if (!nextSong) {
+      showToast('세트리스트 마지막 곡까지 끝났어요. 수고했어요!');
+      return;
+    }
+    setGapLeft(setCtx.setlist.gap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing]);
+  useEffect(() => {
+    if (gapLeft === null || !setCtx) return;
+    if (gapLeft <= 0) {
+      goSong(setCtx.index + 1);
+      return;
+    }
+    const h = window.setTimeout(() => setGapLeft((g) => (g === null ? null : g - 1)), 1000);
+    return () => window.clearTimeout(h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gapLeft]);
+  const setBar = setCtx && (
+    <div className="set-bar">
+      <button className="btn small ghost" disabled={setCtx.index === 0} onClick={() => goSong(setCtx.index - 1)} aria-label="이전 곡">
+        ◀ 이전
+      </button>
+      <button className="set-bar-mid grow" onClick={() => setSetListOpen(true)} aria-label="세트리스트 곡 목록">
+        <b>
+          {setCtx.setlist.title} {setCtx.index + 1}/{setCtx.songs.length}
+        </b>{' '}
+        <span className="muted">{nextSong ? `다음: ${nextSong.title}` : '마지막 곡'}</span>
+      </button>
+      <button className="btn small ghost" disabled={!nextSong} onClick={() => goSong(setCtx.index + 1)} aria-label="다음 곡">
+        다음 ▶
+      </button>
+    </div>
+  );
+  const gapEl = gapLeft !== null && nextSong && (
+    <div className="help-overlay" role="dialog" aria-label="다음 곡">
+      <div className="card next-card">
+        <div className="muted small">다음 곡</div>
+        <h2>{nextSong.title}</h2>
+        <div className="next-count" aria-live="polite">
+          {gapLeft}
+        </div>
+        <div className="row gap">
+          <button className="btn primary grow" onClick={() => goSong(setCtx!.index + 1)}>
+            지금 시작
+          </button>
+          <button className="btn ghost" onClick={() => setGapLeft(null)}>
+            여기서 멈추기
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+  const setListEl = setListOpen && setCtx && (
+    <div className="help-overlay" role="dialog" aria-label="세트리스트" onClick={() => setSetListOpen(false)}>
+      <div className="card" onClick={(e) => e.stopPropagation()}>
+        <h2>{setCtx.setlist.title}</h2>
+        <ol className="set-list">
+          {setCtx.songs.map((x, i) => (
+            <li key={`${x.id}-${i}`}>
+              <button
+                className={`set-jump${i === setCtx.index ? ' on' : ''}`}
+                onClick={() => {
+                  setSetListOpen(false);
+                  goSong(i);
+                }}
+              >
+                <span className="set-no">{i + 1}</span> {x.title}
+              </button>
+            </li>
+          ))}
+        </ol>
+        <button className="btn ghost block" onClick={() => setSetListOpen(false)}>
+          닫기
+        </button>
+      </div>
+    </div>
+  );
+
   const toastEl = toast && (
     <div className="toast" role="status">
       {toast}
@@ -566,14 +769,13 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
           <button className={`toggle${s.countIn ? ' on' : ''}`} onClick={() => engine.toggleCountIn()} aria-pressed={s.countIn} title="반복할 때마다 5·6·7·8 세고 시작">
             반복 전 카운트 {s.countIn ? '켬' : '끔'}
           </button>
-          {canExport && (
-            <button className="icon-btn" onClick={share} aria-label="분석 파일 공유">
-              <IconShare />
-            </button>
-          )}
+          <button className="icon-btn" onClick={openShareCode} aria-label="공유 코드 만들기" title="공유 코드">
+            <IconShare />
+          </button>
           {fsBtn}
         </header>
         <JobBanner projectId={record.id} />
+        {setBar}
         <div className="wide-body">
           <section className="panel stage-panel" {...stageGestures}>
             {stageView}
@@ -602,11 +804,27 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
                   <div className="close-caption small">{closeCaption}</div>
                 </>
               ) : (
+                setCtx ? (
+                <div className="side-set">
+                  <div className="panel-title">{setCtx.setlist.title}</div>
+                  <ol className="set-list">
+                    {setCtx.songs.map((x, i) => (
+                      <li key={`${x.id}-${i}`}>
+                        <button className={`set-jump${i === setCtx.index ? ' on' : ''}`} onClick={() => playSetSong(setCtx.setlist.id, i)}>
+                          <span className="set-no">{i + 1}</span> <span className="set-name">{x.title}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                  <div className="muted tiny">곡이 끝나면 {setCtx.setlist.gap ? `${setCtx.setlist.gap}초 쉬고 ` : '바로 '}다음 곡으로 넘어가요 · N/P 키로 다음·이전</div>
+                </div>
+                ) : (
                 <div className="center-msg small muted">
                   {yt
                     ? '유튜브 영상은 화면 속 사람을 찾을 수 없어 클로즈업·동선을 쓸 수 없어요. 가진 영상 파일로 열면 모두 쓸 수 있어요.'
                     : '화면 속 사람 위치가 없어 클로즈업을 쓸 수 없어요. 멤버·파트 화면에서 "사람 찾기"를 해보세요.'}
                 </div>
+                )
               )}
             </section>
             <section className="panel mini-panel">
@@ -615,6 +833,10 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
               <div className="muted tiny">객석 쪽 ↓ · 점선 = 다음 8카운트 이동{s.mirror ? ' · 거울 기준' : ''}</div>
             </section>
           </aside>
+        </div>
+        <div className="wide-loops">
+          {abEl}
+          {loopsEl}
         </div>
         <footer className="wide-foot">
           <button className="play-btn" onClick={() => void engine.togglePlay()} aria-label={playing ? '일시정지' : '재생'}>
@@ -670,6 +892,8 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
                 <dt>M</dt><dd>거울</dd>
                 <dt>L</dt><dd>A-B 반복 (지금 파트)</dd>
                 <dt>C</dt><dd>반복 전 카운트</dd>
+                <dt>A · B</dt><dd>구간 시작·끝 찍기 (B를 누르면 바로 반복)</dd>
+                <dt>N · P</dt><dd>세트리스트 다음·이전 곡</dd>
                 <dt>F</dt><dd>전체화면 켜기·끄기 (Esc로도 나가요)</dd>
                 <dt>화면</dt><dd>한 번 누르기 재생·정지, 양옆 두 번 2초 이동</dd>
               </dl>
@@ -678,6 +902,9 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
           </div>
         )}
         {toastEl}
+        {codeEl}
+        {gapEl}
+        {setListEl}
       </div>
     );
   }
@@ -700,6 +927,7 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
         {fsBtn}
       </header>
       <JobBanner projectId={record.id} />
+      {setBar}
 
       <section className="phone-stage" {...stageGestures}>
         {stageView}
@@ -796,32 +1024,8 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
           <span className="muted">끌어서 구간 지정</span>
         </div>
 
-        {(a.loops.length > 0 || (s.loopOn && !loopSaved)) && (
-          <div className="loops">
-            {a.loops.map((l, i) => {
-              const on = s.loopOn && s.loop && Math.abs(s.loop.a - l.start) < 0.05 && Math.abs(s.loop.b - l.end) < 0.05;
-              return (
-                <span key={i} className={`loop-chip${on ? ' on' : ''}`}>
-                  <button onClick={() => engine.setLoop(l.start, l.end)}>
-                    {l.name} <span className="muted">{fmtTime(l.start)}–{fmtTime(l.end)}</span>
-                  </button>
-                  <button
-                    className="x"
-                    aria-label={`${l.name} 삭제`}
-                    onClick={() => update((r) => ({ ...r, analysis: { ...r.analysis, loops: r.analysis.loops.filter((_, j) => j !== i) } }))}
-                  >
-                    ×
-                  </button>
-                </span>
-              );
-            })}
-            {s.loopOn && !loopSaved && (
-              <button className="loop-chip add" onClick={saveLoop}>
-                + 지금 구간 저장
-              </button>
-            )}
-          </div>
-        )}
+        {abEl}
+        {loopsEl}
 
         <div className="label">속도</div>
         <div className="rates">
@@ -875,10 +1079,16 @@ function PlayerInner({ engine, record, update }: { engine: PlayerEngine; record:
           <button className={`pill-toggle${s.countIn ? ' on' : ''}`} onClick={() => engine.toggleCountIn()} aria-pressed={s.countIn}>
             반복 전 5·6·7·8 {s.countIn ? '켬' : '끔'}
           </button>
+          <button className="pill-toggle" onClick={openShareCode}>
+            공유 코드
+          </button>
         </div>
         <p className="muted tiny center-text">화면을 한 번 누르면 재생·정지, 양옆을 두 번 누르면 2초 이동, 가운데를 두 번 누르면 거울</p>
       </div>
       {toastEl}
+      {codeEl}
+      {gapEl}
+      {setListEl}
     </div>
   );
 }

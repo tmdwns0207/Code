@@ -4,7 +4,9 @@ import { startAnalysis, useAnalysisJob } from '../analysisManager';
 import { DEMO_ID } from '../core/demo';
 import { fmtTime, uid } from '../core/format';
 import { AnalysisFormatError, emptyAnalysis, fromAnalysisJSON } from '../core/io';
-import { parseYouTubeId, parseYouTubeStart, YT_DEFAULT_TITLE, youTubeThumb } from '../core/youtube';
+import { youTubeThumb } from '../core/youtube';
+import { createYouTubeProject, LinkError } from '../library';
+import { Setlists, ShareImport } from '../components/Setlists';
 import { visibleMembers } from '../core/members';
 import { deleteProject, listProjects, putProject, putVideo } from '../core/storage';
 import type { ProjectRecord } from '../core/types';
@@ -132,38 +134,14 @@ export function Home() {
 
   /** 유튜브 링크로 열기: 영상은 받지 않고 유튜브 플레이어로 재생 (사람 찾기 없음) */
   async function openYouTube() {
-    const vid = parseYouTubeId(ytLink);
-    if (!vid) {
-      setError('유튜브 영상 링크를 알아볼 수 없어요. 유튜브에서 공유 → 링크 복사한 주소를 붙여넣어 주세요.');
-      return;
-    }
     setError(null);
-    const start = parseYouTubeStart(ytLink);
-    // 같은 영상을 이미 열었으면 그 프로젝트로 (이름·파트·이어보기 유지)
-    const same = (await listProjects()).find((p) => p.analysis.project.video.youtubeId === vid);
-    if (same) {
+    try {
+      const { id } = await createYouTubeProject(ytLink);
       setYtLink('');
-      go(routes.play(same.id));
-      return;
+      go(routes.play(id));
+    } catch (e) {
+      setError(e instanceof LinkError ? e.message : String(e));
     }
-    const id = uid('p');
-    const analysis = emptyAnalysis(id, YT_DEFAULT_TITLE, 1280, 720, 0);
-    analysis.project.video = { ...analysis.project.video, youtubeId: vid, url: `https://www.youtube.com/watch?v=${vid}` };
-    const rec: ProjectRecord = {
-      id,
-      analysis,
-      isDemo: false,
-      hasVideo: false,
-      dismissedSwaps: [],
-      analyzed: false,
-      updatedAt: Date.now(),
-      lastOpenedAt: Date.now(),
-      thumb: youTubeThumb(vid),
-      playback: start > 0 ? { t: start, rate: 1, mirror: true, selected: null, loop: null, loopOn: false } : undefined,
-    };
-    await putProject(rec);
-    setYtLink('');
-    go(routes.play(id));
   }
 
   async function openTeam(pid: string) {
@@ -251,6 +229,13 @@ export function Home() {
           ))}
         </ul>
       </section>
+
+      <Setlists projects={projects} onChanged={refresh} />
+
+      <details className="card details">
+        <summary>공유 코드로 열기</summary>
+        <ShareImport onChanged={refresh} />
+      </details>
 
       {tc && (
         <section>
@@ -379,6 +364,7 @@ function ProjectItem({ p, canShare, onChanged }: { p: ProjectRecord; canShare: b
           {p.remote ? ' · 팀' : ''}
           {p.remote && !p.hasVideo ? ' (서버 영상)' : ''}
           {p.analysis.project.video.youtubeId ? ' · 유튜브' : ''}
+          {!p.isDemo && !p.hasVideo && !p.remote && !p.analysis.project.video.youtubeId ? ' · 영상 파일 연결 필요' : ''}
         </div>
         {job?.status === 'running' && <div className="small lime-text">멤버 찾는 중 {Math.round(job.ratio * 100)}%</div>}
         {work && <div className="small lime-text">{work}</div>}

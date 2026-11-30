@@ -136,3 +136,14 @@ export interface Box {
   h: number;
   conf: number;
 }
+
+/** (확장) 세트리스트: 공연 순서대로 이어서 연습할 곡 묶음 */
+export interface Setlist {
+  id: string;
+  title: string;
+  /** 곡(프로젝트) ID, 공연 순서 */
+  items: string[];
+  /** 곡 사이 쉬는 시간(초). 0이면 바로 다음 곡 */
+  gap: number;
+  updatedAt: number;
+}

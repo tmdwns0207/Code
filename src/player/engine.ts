@@ -7,6 +7,11 @@ import type { Clock } from './clock';
 
 export const RATES = [0.5, 0.75, 1, 1.25, 1.5];
 
+const fmtClock = (t: number) => {
+  const s = Math.max(0, Math.floor(t));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
 export interface PlayerSettings {
   mirror: boolean;
   rate: number;
@@ -29,6 +34,8 @@ export interface Snapshot {
   toast: { id: number; msg: string } | null;
   /** 카운트인 중이면 지금 숫자 (5~8) */
   countIn: number | null;
+  /** A 지점만 찍고 B를 기다리는 중이면 A 시간 */
+  markA: number | null;
 }
 
 const PREF_KEY = 'mirrorstep:prefs';
@@ -89,7 +96,7 @@ export class PlayerEngine {
     const d = analysis.project.video.duration;
     const startAt = resume && resume.t > 0 && (d <= 0 || resume.t < d - 1) ? resume.t : 0;
     if (startAt > 0) clock.seek(startAt);
-    this.snap = { settings, time: startAt, playing: false, toast: null, countIn: null };
+    this.snap = { settings, time: startAt, playing: false, toast: null, countIn: null, markA: null };
   }
 
   /** 이어보기용 지금 상태 */
@@ -316,6 +323,7 @@ export class PlayerEngine {
   /** A-B 반복: 지금 파트를 원터치 반복. 파트가 없으면 지금부터 8카운트 */
   toggleLoop() {
     const s = this.snap.settings;
+    this.cancelMark();
     if (s.loopOn) {
       this.set({ loopOn: false });
       return;
@@ -345,6 +353,40 @@ export class PlayerEngine {
     }
     this.set({ myPartOnly: true, loopOn: false });
     this.tick();
+  }
+
+  /** 구간 반복 쉽게 만들기: 재생하면서 시작에서 A, 끝에서 B */
+  markA() {
+    const t = this.clock.currentTime();
+    this.emit({ markA: t });
+    this.toast(`A ${fmtClock(t)} — 구간이 끝나는 곳에서 B를 누르세요`);
+  }
+
+  markB() {
+    const a = this.snap.markA;
+    const t = this.clock.currentTime();
+    if (a === null) {
+      // A 없이 B만 누르면 지금까지 8카운트(박자 없으면 4초)를 구간으로
+      const d = this.clock.duration || this.analysis.project.video.duration;
+      const start = Math.max(0, shiftByCounts(this.analysis.beats, t, -8, d));
+      if (t - start < 0.5) return;
+      this.setLoop(start, t);
+      this.clock.seek(start);
+      this.toast(`방금 ${fmtClock(start)}–${fmtClock(t)} 구간을 반복해요`);
+      return;
+    }
+    if (t - a < 0.5) {
+      this.toast('B는 A보다 뒤에서 눌러주세요');
+      return;
+    }
+    this.emit({ markA: null });
+    this.setLoop(a, t);
+    this.clock.seek(a);
+    this.toast(`${fmtClock(a)}–${fmtClock(t)} 반복 시작`);
+  }
+
+  cancelMark() {
+    if (this.snap.markA !== null) this.emit({ markA: null });
   }
 
   toggleMinimap() {

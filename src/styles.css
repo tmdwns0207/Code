@@ -1530,3 +1530,229 @@ input[type='range'] {
   flex: 1;
   min-width: 0;
 }
+
+/* 공유 코드 */
+.share-card {
+  max-width: 520px;
+  width: calc(100% - 32px);
+  display: grid;
+  gap: 12px;
+}
+.share-card h2 {
+  margin: 0;
+}
+.code-box {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
+  resize: vertical;
+  min-height: 96px;
+}
+
+/* 구간 A·B 찍기 */
+.ab-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.ab-btn {
+  min-width: 52px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-weight: 800;
+  font-size: 15px;
+}
+.ab-btn.armed {
+  background: var(--lime);
+  color: var(--lime-ink);
+  border-color: var(--lime);
+}
+.ab-hint {
+  flex: 1;
+  min-width: 140px;
+}
+.loop-name-input {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  padding: 8px 10px;
+  width: 9em;
+  outline: none;
+}
+.wide-loops {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.wide-loops .ab-row,
+.wide-loops .loops {
+  margin-top: 0;
+}
+.wide-loops .ab-hint {
+  flex: none;
+}
+
+/* 세트리스트 */
+.set-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--surface);
+  border-radius: 12px;
+  margin: 0 14px 8px;
+}
+.wide .set-bar {
+  margin: 0;
+}
+.set-bar-mid {
+  background: none;
+  border: 0;
+  text-align: left;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  padding: 6px 4px;
+}
+.next-card {
+  text-align: center;
+  display: grid;
+  gap: 8px;
+}
+.next-card h2 {
+  margin: 0;
+}
+.next-count {
+  font-size: 72px;
+  font-weight: 900;
+  color: var(--lime);
+  line-height: 1.1;
+}
+.set-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: grid;
+  gap: 6px;
+  max-height: 60vh;
+  overflow: auto;
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  border-radius: 10px;
+  padding: 6px 8px;
+}
+.set-no {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-weight: 800;
+  font-size: 13px;
+}
+.set-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-jump {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 10px;
+}
+.set-jump.on {
+  border-color: var(--lime);
+}
+.icon-btn.s {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.icon-btn:disabled {
+  opacity: 0.35;
+}
+.set-thumb {
+  font-weight: 800;
+  font-size: 14px;
+  color: var(--lime);
+}
+.set-songs {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.set-item .grow {
+  min-width: 0;
+}
+.set-editor {
+  display: grid;
+  gap: 14px;
+}
+.set-editor .section-title {
+  margin: 0;
+}
+.set-editor .field {
+  display: grid;
+  gap: 6px;
+}
+.set-editor > *,
+.set-editor .field > *,
+.set-row > .grow,
+.set-editor .row .input {
+  min-width: 0;
+}
+.set-editor .input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.side-set {
+  position: absolute;
+  inset: 0;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.side-set .set-list {
+  flex: 1;
+  max-height: none;
+  margin: 0;
+}
+.set-list {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.set-list > li {
+  min-width: 0;
+}
+.set-jump {
+  min-width: 0;
+  overflow: hidden;
+}
+.set-jump .set-name {
+  flex: 1;
+}

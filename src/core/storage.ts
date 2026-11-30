@@ -1,9 +1,9 @@
 // IndexedDB: 프로젝트(분석 JSON)와 영상 Blob을 기기에 저장해 오프라인에서도 연습할 수 있게 한다.
 
-import type { ProjectRecord } from './types';
+import type { ProjectRecord, Setlist } from './types';
 
 const DB_NAME = 'mirrorstep';
-const VERSION = 1;
+const VERSION = 2;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -15,6 +15,7 @@ function openDB(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains('projects')) db.createObjectStore('projects', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('videos')) db.createObjectStore('videos');
+      if (!db.objectStoreNames.contains('setlists')) db.createObjectStore('setlists', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => {
@@ -62,4 +63,23 @@ export async function putVideo(id: string, blob: Blob): Promise<void> {
 
 export function getVideo(id: string): Promise<Blob | undefined> {
   return run<Blob | undefined>('videos', 'readonly', (s) => s.get(id) as IDBRequest<Blob | undefined>);
+}
+
+// ───── 세트리스트 (곡 묶음) ─────
+
+export async function listSetlists(): Promise<Setlist[]> {
+  const all = await run<Setlist[]>('setlists', 'readonly', (s) => s.getAll() as IDBRequest<Setlist[]>);
+  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function getSetlist(id: string): Promise<Setlist | undefined> {
+  return run<Setlist | undefined>('setlists', 'readonly', (s) => s.get(id) as IDBRequest<Setlist | undefined>);
+}
+
+export async function putSetlist(x: Setlist): Promise<void> {
+  await run('setlists', 'readwrite', (s) => s.put({ ...x, updatedAt: Date.now() }));
+}
+
+export async function deleteSetlist(id: string): Promise<void> {
+  await run('setlists', 'readwrite', (s) => s.delete(id));
 }

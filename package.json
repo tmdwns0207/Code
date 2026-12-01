@@ -13,14 +13,9 @@
     "app": "npm run build && electron .",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "dist:mac": "npm run build && electron-builder --mac",
-    "dist:win:portable": "npm run build && electron-builder --win portable --x64 --publish never",
-    "prepare:models": "node scripts/prepare-models.mjs",
-    "predev": "npm run prepare:models",
-    "prebuild": "npm run prepare:models",
-    "prebuild:single": "npm run prepare:models"
+    "dist:win:portable": "npm run build && electron-builder --win portable --x64 --publish never"
   },
   "devDependencies": {
-    "@mediapipe/tasks-vision": "1.2.3",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
@@ -34,7 +29,7 @@
     "vite-plugin-singlefile": "^2.3.4",
     "vitest": "^5.1.2"
   },
-  "description": "무대 영상을 멤버별로 나눠 거울모드·속도 조절·멤버 확대로 연습하는 앱",
+  "description": "유튜브·영상 파일로 거울모드·속도·구간 반복·세트리스트 연습을 하는 앱",
   "author": "MirrorStep",
   "main": "electron/main.cjs",
   "build": {

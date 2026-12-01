@@ -1,10 +1,9 @@
-"""팀 프로젝트 보관: 팀원 누구나 열어 같은 이름·파트로 연습할 수 있게.
+"""팀 곡 보관: 팀원 누구나 열어 같은 영상·구간으로 연습할 수 있게.
 
 data/projects/<id>/
   video.<확장자>   올린 영상 (팀 안에서만, 비밀번호 필요)
   meta.json        제목·크기·만든 때 등
-  analysis.json    앱이 고친 분석 데이터(이름·파트·보정) + version
-  result.json      서버의 자동 분석 결과 (앱이 열 때 반영)
+  analysis.json    앱이 고친 곡 내용(제목·구간) + version  (파일 이름은 예전 서버와 맞춤)
 """
 
 from __future__ import annotations
@@ -77,7 +76,7 @@ class ProjectStore:
             m = self._read(d / "meta.json") if d.is_dir() else None
             if m:
                 a = self._read(d / "analysis.json")
-                m = {**m, "members": len([x for x in (a or {}).get("analysis", {}).get("members", []) if not x.get("hidden")]) if a else None, "duration": (a or {}).get("analysis", {}).get("project", {}).get("video", {}).get("duration")}
+                m = {**m, "duration": (a or {}).get("analysis", {}).get("project", {}).get("video", {}).get("duration")}
                 out.append(m)
         return sorted(out, key=lambda m: -m["updatedAt"])
 
@@ -85,7 +84,7 @@ class ProjectStore:
         d = self._dir(pid)
         meta = self._read(d / "meta.json")
         a = self._read(d / "analysis.json")
-        return {"meta": meta, "analysis": a["analysis"] if a else None, "version": meta["version"], "result": self._read(d / "result.json")}
+        return {"meta": meta, "analysis": a["analysis"] if a else None, "version": meta["version"]}
 
     def save_analysis(self, pid: str, analysis: dict[str, Any], base_version: int, force: bool = False) -> int:
         """버전이 맞을 때만 저장 (다른 팀원이 먼저 고쳤으면 Conflict)"""
@@ -101,15 +100,6 @@ class ProjectStore:
             self._write(d / "analysis.json", {"analysis": analysis})
             self._write(d / "meta.json", meta)
             return meta["version"]
-
-    def set_result(self, pid: str, result: dict[str, Any], result_id: str) -> None:
-        with self.lock:
-            d = self._dir(pid)
-            self._write(d / "result.json", {**result, "resultId": result_id})
-            meta = self._read(d / "meta.json")
-            meta["resultId"] = result_id
-            meta["updatedAt"] = time.time()
-            self._write(d / "meta.json", meta)
 
     def delete(self, pid: str) -> None:
         shutil.rmtree(self._dir(pid))

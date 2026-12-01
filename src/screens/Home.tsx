@@ -1,19 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { go, routes } from '../App';
-import { startAnalysis, useAnalysisJob } from '../analysisManager';
-import { DEMO_ID } from '../core/demo';
 import { fmtTime, uid } from '../core/format';
-import { AnalysisFormatError, emptyAnalysis, fromAnalysisJSON } from '../core/io';
-import { youTubeThumb } from '../core/youtube';
+import { emptySong } from '../core/song';
 import { createYouTubeProject, LinkError } from '../library';
 import { Setlists, ShareImport } from '../components/Setlists';
-import { visibleMembers } from '../core/members';
 import { deleteProject, listProjects, putProject, putVideo } from '../core/storage';
 import type { ProjectRecord } from '../core/types';
-import { checkServer, loadServerConfig, saveServerConfig, type ServerConfig } from '../detect/server';
+import { checkServer, loadServerConfig, saveServerConfig, type ServerConfig } from '../serverApi';
 import { onProjectChanged } from '../projectBus';
-import { deleteTeam, listTeam, openTeamProject, saveTeamVideoLocally, shareExisting, teamConfig, type TeamMeta } from '../team';
-import { newDemoRecord } from '../useProject';
+import { deleteTeam, listTeam, openTeamProject, saveTeamVideoLocally, teamConfig, type TeamMeta } from '../team';
+import { shareToTeam, useUpload } from '../uploads';
 import { captureThumb } from '../player/thumb';
 
 /** 영상 길이·크기와 목록용 작은 장면 */
@@ -111,20 +107,16 @@ export function Home() {
       await putVideo(id, file);
       const rec: ProjectRecord = {
         id,
-        analysis: emptyAnalysis(id, title, meta.width, meta.height, meta.duration),
-        isDemo: false,
+        song: emptySong(id, title, meta.width, meta.height, meta.duration),
         hasVideo: true,
-        dismissedSwaps: [],
-        analyzed: false,
         updatedAt: Date.now(),
         lastOpenedAt: Date.now(),
         thumb: meta.thumb,
         shareToTeam: !!tc && share,
       };
       await putProject(rec);
-      // 자동 사람 찾기는 기본으로 하지 않는다 (실험 기능: 멤버·파트 화면에서 직접 시작).
-      // 팀에 공유하기로 한 영상만 팀 서버에 올린다 (서버가 올리면서 분석도 함께 한다)
-      if (rec.shareToTeam) void startAnalysis(id, { where: 'server' });
+      // 팀에 공유하기로 한 영상은 뒤에서 팀 서버에 올린다 (그동안에도 연습 가능)
+      if (rec.shareToTeam) void shareToTeam(id);
       go(routes.play(id));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -133,7 +125,7 @@ export function Home() {
     }
   }
 
-  /** 유튜브 링크로 열기: 영상은 받지 않고 유튜브 플레이어로 재생 (사람 찾기 없음) */
+  /** 유튜브 링크로 열기: 영상은 받지 않고 유튜브 플레이어로 재생 */
   async function openYouTube() {
     setError(null);
     try {
@@ -168,7 +160,7 @@ export function Home() {
         <div className="logo">
           Mirror<span>Step</span>
         </div>
-        <p className="tagline">내 파트만, 거울로, 느리게.</p>
+        <p className="tagline">거울로, 느리게, 원하는 구간만.</p>
       </header>
 
       <section className="card open-card">
@@ -179,12 +171,10 @@ export function Home() {
         {tc && (
           <label className="check-line">
             <input id="share-team" type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
-            <span>팀에 공유 · 팀원도 같은 이름·파트로 연습 (팀 서버에 영상이 올라가요)</span>
+            <span>팀에 공유 · 팀원도 같은 영상·구간으로 연습 (팀 서버에 영상이 올라가요)</span>
           </label>
         )}
-        <p className="muted small">
-          열면 바로 연습할 수 있어요. 내 자리를 크게 보려면 연습 화면의 "확대 위치 편집"으로 볼 곳을 정하세요. 본인이 가진 영상만 올려주세요.
-        </p>
+        <p className="muted small">유튜브에 없는 연습 영상은 파일로 열어요. 본인이 가진 영상만 올려주세요.</p>
         <form
           className="yt-link"
           onSubmit={(e) => {
@@ -196,7 +186,7 @@ export function Home() {
             className="input"
             type="url"
             inputMode="url"
-            placeholder="또는 유튜브 링크 붙여넣기"
+            placeholder="유튜브 링크 붙여넣기"
             aria-label="유튜브 링크"
             value={ytLink}
             onChange={(e) => setYtLink(e.target.value)}
@@ -205,7 +195,7 @@ export function Home() {
             열기
           </button>
         </form>
-        <p className="muted small">유튜브 링크도 거울·속도·반복·파트·직접 확대로 연습할 수 있어요. 자동 사람 찾기·동선은 영상 파일로 열어야 해요.</p>
+        <p className="muted small">영상을 내려받거나 편집할 필요 없이 거울·속도·구간 반복·세트리스트로 바로 연습해요.</p>
         {error && <p className="error">{error}</p>}
       </section>
 
@@ -223,7 +213,7 @@ export function Home() {
           <h2 className="section-title">이어서 연습</h2>
         </div>
         {projects === null && <p className="muted">불러오는 중…</p>}
-        {projects?.length === 0 && <p className="muted">아직 없어요. 위에서 영상을 열거나 아래 데모를 눌러보세요.</p>}
+        {projects?.length === 0 && <p className="muted">아직 없어요. 위에서 유튜브 링크나 영상을 열어보세요.</p>}
         <ul className="project-list">
           {projects?.map((p) => (
             <ProjectItem key={p.id} p={p} canShare={!!tc} onChanged={refresh} />
@@ -241,7 +231,7 @@ export function Home() {
       {tc && (
         <section>
           <div className="section-row">
-            <h2 className="section-title">팀 프로젝트</h2>
+            <h2 className="section-title">팀 곡</h2>
             <button className="link small" onClick={refreshTeam}>
               새로고침
             </button>
@@ -257,10 +247,8 @@ export function Home() {
                 <div className="grow">
                   <div className="project-title">{t.title}</div>
                   <div className="muted small">
-                    {t.members ? `${t.members}인 · ` : ''}
                     {t.duration ? `${fmtTime(t.duration)} · ` : ''}
                     {fmtBytes(t.size)}
-                    {t.job && (t.job.status === 'running' || t.job.status === 'queued') ? ` · 서버 분석 중 ${Math.round(t.job.progress * 100)}%` : ''}
                     {localTeamIds.has(t.id) ? ' · 이 기기에 있음' : ''}
                   </div>
                 </div>
@@ -289,20 +277,17 @@ export function Home() {
 
       {!__SINGLE_FILE__ && <TeamServerCard onSaved={() => setCfgVersion((v) => v + 1)} />}
 
-      <section className="card demo-card">
-        <div className="grow">
-          <h2>데모로 체험하기</h2>
-          <p className="muted small">5인 무대(3:12) 분석 결과로 모든 기능을 눌러볼 수 있어요.</p>
-        </div>
-        <button className="btn" onClick={() => go(routes.play(DEMO_ID))}>
-          데모 열기
-        </button>
-      </section>
-
-      <details className="card details">
-        <summary>분석 JSON으로 만들기</summary>
-        <JsonImport />
-      </details>
+      {(tc || location.protocol.startsWith('http')) && !__SINGLE_FILE__ && (
+        <section className="card demo-card">
+          <div className="grow">
+            <h2>폰 리모컨</h2>
+            <p className="muted small">연습 화면(PC)의 "폰 리모컨" 코드를 넣으면 이 기기로 재생·구간 이동·반복을 조작해요. 팀 서버가 필요해요.</p>
+          </div>
+          <button className="btn" onClick={() => go(routes.remote)}>
+            리모컨 열기
+          </button>
+        </section>
+      )}
 
       <footer className="muted small notice">
         {storage && (
@@ -320,11 +305,10 @@ export function Home() {
 }
 
 function ProjectItem({ p, canShare, onChanged }: { p: ProjectRecord; canShare: boolean; onChanged: () => void }) {
-  const job = useAnalysisJob(p.id);
+  const up = useUpload(p.id);
   const [confirmDel, setConfirmDel] = useState(false);
   const [work, setWork] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const n = visibleMembers(p.analysis, false).length;
   const resumeAt = p.playback?.t ?? 0;
 
   async function run(label: string, fn: (prog: (r: number) => void) => Promise<void>) {
@@ -346,28 +330,24 @@ function ProjectItem({ p, canShare, onChanged }: { p: ProjectRecord; canShare: b
     onChanged();
   }
 
-  async function resetDemo() {
-    await putProject(newDemoRecord());
-    onChanged();
-  }
-
   return (
     <li className="card project-item">
-      <button className="thumb-sm" onClick={() => go(routes.play(p.id))} aria-label={`${p.analysis.project.title} 연습`}>
+      <button className="thumb-sm" onClick={() => go(routes.play(p.id))} aria-label={`${p.song.project.title} 연습`}>
         {p.thumb ? <img src={p.thumb} alt="" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} /> : <span aria-hidden="true">▶</span>}
       </button>
       <div className="grow">
-        <div className="project-title">{p.analysis.project.title}</div>
+        <div className="project-title">{p.song.project.title}</div>
         <div className="muted small">
-          {p.analyzed ? `${n}인 · ` : ''}
-          {fmtTime(p.analysis.project.video.duration)}
+          {p.song.sections.length ? `구간 ${p.song.sections.length}개 · ` : ''}
+          {fmtTime(p.song.project.video.duration)}
           {resumeAt > 1 ? ` · ${fmtTime(resumeAt)}까지 봄` : ''}
           {p.remote ? ' · 팀' : ''}
           {p.remote && !p.hasVideo ? ' (서버 영상)' : ''}
-          {p.analysis.project.video.youtubeId ? ' · 유튜브' : ''}
-          {!p.isDemo && !p.hasVideo && !p.remote && !p.analysis.project.video.youtubeId ? ' · 영상 파일 연결 필요' : ''}
+          {p.song.project.video.youtubeId ? ' · 유튜브' : ''}
+          {!p.hasVideo && !p.remote && !p.song.project.video.youtubeId ? ' · 영상 파일 연결 필요' : ''}
         </div>
-        {job?.status === 'running' && <div className="small lime-text">멤버 찾는 중 {Math.round(job.ratio * 100)}%</div>}
+        {up?.status === 'running' && <div className="small lime-text">팀에 올리는 중 {Math.round(up.ratio * 100)}%</div>}
+        {up?.status === 'error' && <div className="small error">팀에 올리지 못했어요: {up.error}</div>}
         {work && <div className="small lime-text">{work}</div>}
         {err && <div className="small error">{err}</div>}
       </div>
@@ -375,11 +355,8 @@ function ProjectItem({ p, canShare, onChanged }: { p: ProjectRecord; canShare: b
         <button className="btn small primary" onClick={() => go(routes.play(p.id))}>
           {resumeAt > 1 ? '이어서' : '연습'}
         </button>
-        <button className="btn small" onClick={() => go(routes.setup(p.id))}>
-          멤버·파트
-        </button>
-        {canShare && !p.remote && !p.isDemo && p.hasVideo && (
-          <button className="btn small ghost" disabled={!!work} onClick={() => void run('팀에 올리는 중', (prog) => shareExisting(p.id, prog, new AbortController().signal))}>
+        {canShare && !p.remote && p.hasVideo && (
+          <button className="btn small ghost" disabled={up?.status === 'running'} onClick={() => void shareToTeam(p.id).then(onChanged)}>
             팀에 공유
           </button>
         )}
@@ -388,15 +365,9 @@ function ProjectItem({ p, canShare, onChanged }: { p: ProjectRecord; canShare: b
             기기에 저장
           </button>
         )}
-        {p.isDemo ? (
-          <button className="btn small ghost" onClick={() => void resetDemo()}>
-            초기화
-          </button>
-        ) : (
-          <button className={`btn small ${confirmDel ? 'danger' : 'ghost'}`} onClick={() => void remove()} onBlur={() => setConfirmDel(false)}>
-            {confirmDel ? (p.remote ? '이 기기에서만 삭제' : '정말 삭제') : '삭제'}
-          </button>
-        )}
+        <button className={`btn small ${confirmDel ? 'danger' : 'ghost'}`} onClick={() => void remove()} onBlur={() => setConfirmDel(false)}>
+          {confirmDel ? (p.remote ? '이 기기에서만 삭제' : '정말 삭제') : '삭제'}
+        </button>
       </div>
     </li>
   );
@@ -416,7 +387,7 @@ function TeamServerCard({ onSaved }: { onSaved: () => void }) {
       const saved = { ...c, verified: true };
       saveServerConfig(saved);
       setC(saved);
-      setMsg({ ok: true, text: `연결됨 · ${info.gpu ? `GPU ${info.gpu}` : 'GPU 없음(분석이 느림)'}` });
+      setMsg({ ok: true, text: `연결됨${info.version ? ` · 서버 ${info.version}` : ''}` });
       onSaved();
     } catch (e) {
       saveServerConfig({ ...c, verified: false });
@@ -431,7 +402,7 @@ function TeamServerCard({ onSaved }: { onSaved: () => void }) {
       <summary>
         팀 서버 {c.verified ? <span className="lime-text">· 연결됨</span> : <span className="muted">· 없음</span>}
       </summary>
-      <p className="muted small">팀원 PC에서 분석 서버를 켜 두면, 가장 정확하게 분석하고 팀 프로젝트를 함께 써요. 설치 방법은 server 폴더의 안내를 보세요.</p>
+      <p className="muted small">팀원 PC 한 대에서 팀 서버를 켜 두면 영상·구간을 팀이 함께 쓰고, 폰을 리모컨으로 쓸 수 있어요. 설치 방법은 MirrorStep-Server 폴더의 안내를 보세요.</p>
       <div className="row gap wrap">
         <label className="field grow">
           <span>서버 주소</span>
@@ -449,61 +420,5 @@ function TeamServerCard({ onSaved }: { onSaved: () => void }) {
         {msg && <span className={`small ${msg.ok ? 'lime-text' : 'error'}`}>{msg.text}</span>}
       </div>
     </details>
-  );
-}
-
-function JsonImport() {
-  const [video, setVideo] = useState<File | null>(null);
-  const [json, setJson] = useState<File | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [warn, setWarn] = useState<string | null>(null);
-  async function create() {
-    if (!json) return;
-    setErr(null);
-    try {
-      const id = uid('p');
-      const parsed = fromAnalysisJSON(JSON.parse(await json.text()));
-      const yid = parsed.project.video.youtubeId;
-      if (yid && !video) {
-        // 유튜브 링크로 만든 분석: 영상 파일 없이 유튜브로 재생
-        const analysis = { ...parsed, project: { ...parsed.project, id } };
-        await putProject({ id, analysis, isDemo: false, hasVideo: false, dismissedSwaps: [], analyzed: true, updatedAt: Date.now(), thumb: youTubeThumb(yid) });
-        go(routes.setup(id));
-        return;
-      }
-      if (!video) {
-        setErr('이 분석 파일에는 유튜브 링크가 없어요. 같은 영상 파일도 골라주세요.');
-        return;
-      }
-      const meta = await readVideoMeta(video);
-      if (Math.abs(parsed.project.video.duration - meta.duration) > 2)
-        setWarn(`분석 JSON의 영상 길이(${fmtTime(parsed.project.video.duration)})와 실제 영상 길이(${fmtTime(meta.duration)})가 달라요. 다른 영상의 분석 결과일 수 있어요.`);
-      const analysis = { ...parsed, project: { ...parsed.project, id, video: { ...parsed.project.video, duration: meta.duration } } };
-      await putVideo(id, video);
-      await putProject({ id, analysis, isDemo: false, hasVideo: true, dismissedSwaps: [], analyzed: true, updatedAt: Date.now(), thumb: meta.thumb });
-      go(routes.setup(id));
-    } catch (e) {
-      if (e instanceof SyntaxError) setErr('분석 JSON 파일을 읽을 수 없어요 (JSON 형식 오류).');
-      else if (e instanceof AnalysisFormatError) setErr(`분석 JSON 형식이 맞지 않아요: ${e.message}`);
-      else setErr(e instanceof Error ? e.message : String(e));
-    }
-  }
-  return (
-    <div className="stack">
-      <p className="muted small">다른 기기에서 내보낸 분석 파일(.mirrorstep.json)과 같은 영상을 함께 고르세요. 유튜브 링크로 만든 분석 파일은 영상 없이 분석 JSON만 고르면 돼요.</p>
-      <label className="file-row">
-        <span className="file-label">영상 파일</span>
-        <input type="file" accept="video/*" onChange={(e) => setVideo(e.target.files?.[0] ?? null)} />
-      </label>
-      <label className="file-row">
-        <span className="file-label">분석 JSON</span>
-        <input type="file" accept="application/json,.json" onChange={(e) => setJson(e.target.files?.[0] ?? null)} />
-      </label>
-      {err && <p className="error">{err}</p>}
-      {warn && <p className="warn">{warn}</p>}
-      <button className="btn" disabled={!json} onClick={() => void create()}>
-        만들기
-      </button>
-    </div>
   );
 }

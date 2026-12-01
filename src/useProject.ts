@@ -1,21 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createDemoAnalysis, DEMO_ID } from './core/demo';
 import { getProject, getVideo, putProject, putVideo } from './core/storage';
 import type { ProjectRecord } from './core/types';
 import { notifyChanged, registerUpdater } from './projectBus';
-
-export function newDemoRecord(): ProjectRecord {
-  return {
-    id: DEMO_ID,
-    analysis: createDemoAnalysis(),
-    isDemo: true,
-    hasVideo: false,
-    myTrackId: 1,
-    dismissedSwaps: [],
-    analyzed: true,
-    updatedAt: Date.now(),
-  };
-}
 
 export type LoadState = { status: 'loading' } | { status: 'missing' } | { status: 'error'; message: string } | { status: 'ready'; record: ProjectRecord };
 
@@ -35,7 +21,7 @@ export function useProject(id: string) {
   const saveTimer = useRef<number | undefined>(undefined);
   const pushTimer = useRef<number | undefined>(undefined);
   const latest = useRef<ProjectRecord | null>(null);
-  const syncedAnalysis = useRef<unknown>(null);
+  const syncedSong = useRef<unknown>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -44,19 +30,15 @@ export function useProject(id: string) {
     setSync({ conflict: null, saving: false, videoError: null });
     (async () => {
       try {
-        let rec = await getProject(id);
-        if (!rec && id === DEMO_ID) {
-          rec = newDemoRecord();
-          await putProject(rec);
-        }
+        const rec = await getProject(id);
         if (cancelled) return;
         if (!rec) {
           setState({ status: 'missing' });
           return;
         }
         latest.current = rec;
-        syncedAnalysis.current = rec.analysis;
-        if (!rec.isDemo && rec.hasVideo) {
+        syncedSong.current = rec.song;
+        if (rec.hasVideo) {
           const blob = await getVideo(id);
           if (blob && !cancelled) {
             url = URL.createObjectURL(blob);
@@ -86,10 +68,10 @@ export function useProject(id: string) {
         const p = await team.getTeam(c, rec.remote.id);
         if (cancelled) return;
         const cur = latest.current;
-        if (cur?.remote && (p.version > cur.remote.version || (p.result && p.result.resultId !== cur.appliedResultId))) {
+        if (cur?.remote && p.version > cur.remote.version) {
           updateRef.current?.((r) => {
             const next = team.adoptServer(r, p);
-            syncedAnalysis.current = next.analysis;
+            syncedSong.current = next.song;
             return next;
           });
         }
@@ -112,14 +94,14 @@ export function useProject(id: string) {
     const team = await import('./team');
     setSync((s) => ({ ...s, saving: true }));
     // 보내는 내용을 먼저 "맞춘 것"으로 표시 (저장 뒤 버전 번호만 바뀌는 고침이 또 저장을 부르지 않게)
-    const prevSynced = syncedAnalysis.current;
-    syncedAnalysis.current = rec.analysis;
+    const prevSynced = syncedSong.current;
+    syncedSong.current = rec.song;
     try {
       await putProject(rec);
       await team.pushTeam(rec.id, force);
       setSync((s) => ({ ...s, saving: false, conflict: null }));
     } catch (e) {
-      syncedAnalysis.current = prevSynced;
+      syncedSong.current = prevSynced;
       if (e instanceof team.ConflictError) setSync((s) => ({ ...s, saving: false, conflict: e.current }));
       else setSync((s) => ({ ...s, saving: false })); // 연결이 안 되면 다음에 고칠 때 다시 시도
     }
@@ -147,8 +129,8 @@ export function useProject(id: string) {
         saveTimer.current = window.setTimeout(() => {
           void putProject(next).then(() => notifyChanged(next.id));
         }, 300);
-        // 공유 내용(분석·이름·파트)이 바뀌었으면 잠시 뒤 팀 서버에도 저장
-        if (next.remote && next.analysis !== syncedAnalysis.current) {
+        // 공유 내용(제목·구간)이 바뀌었으면 잠시 뒤 팀 서버에도 저장
+        if (next.remote && next.song !== syncedSong.current) {
           window.clearTimeout(pushTimer.current);
           pushTimer.current = window.setTimeout(() => {
             pushTimer.current = undefined;
@@ -163,7 +145,7 @@ export function useProject(id: string) {
   const updateRef = useRef(update);
   updateRef.current = update;
 
-  // 백그라운드 분석 결과 등이 열린 화면의 상태로 바로 들어오게
+  // 다른 곳(팀에 올리기 등)에서 고친 내용이 열린 화면의 상태로 바로 들어오게
   useEffect(() => registerUpdater(id, update, () => latest.current), [id, update]);
 
   /** 충돌 해결: 서버 최신으로 바꾸기 */
@@ -173,7 +155,7 @@ export function useProject(id: string) {
     if (!cur) return;
     update((r) => {
       const next = team.adoptServer(r, cur);
-      syncedAnalysis.current = next.analysis;
+      syncedSong.current = next.song;
       return next;
     });
     setSync((s) => ({ ...s, conflict: null }));

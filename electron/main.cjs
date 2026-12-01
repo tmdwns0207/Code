@@ -1,14 +1,11 @@
 // MirrorStep Windows/Mac 데스크톱 앱 (Electron)
-// 빌드된 웹앱(dist/)을 그대로 창에 띄운다. 영상·분석 데이터는 이 PC 안에만 저장된다.
+// 빌드된 웹앱(dist/)을 그대로 창에 띄운다. 영상·곡 데이터는 이 PC 안에만 저장된다.
 const { app, BrowserWindow, net, powerSaveBlocker, protocol, shell, session } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-// file:// 에서는 fetch가 막혀 사람 검출 모델(WASM·tflite)을 못 읽으므로 app:// 로 화면을 띄운다
+// file:// 에서는 서비스 워커·fetch가 제한되므로 app:// 로 화면을 띄운다
 const DIST = path.join(__dirname, '..', 'dist');
-// GPU가 없거나 막힌 PC에서도 사람 검출(WebGL 사용)이 되도록 소프트웨어 WebGL 대체를 허용한다.
-// 이 앱은 자기 파일만 띄우므로(외부 페이지 없음) 위험이 낮다. GPU가 있으면 하드웨어 WebGL을 쓴다.
-app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },

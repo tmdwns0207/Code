@@ -1,4 +1,4 @@
-﻿# MirrorStep 분석 서버 켜기 (Windows)
+﻿# MirrorStep 팀 서버 켜기 (Windows)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $here
@@ -15,18 +15,11 @@ if (-not (Test-Path $cfg)) {
 }
 $env:MIRRORSTEP_PASSWORD = (Get-Content $cfg -Encoding UTF8 -Raw).Trim()
 
-# GPU 메모리가 작으면(6GB 미만) 가벼운 모델
-$model = 'yolo11m-pose.pt'
-try {
-  $mem = [int](& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
-  if ($mem -gt 0 -and $mem -lt 6000) { $model = 'yolo11s-pose.pt' }
-} catch {}
-
 # 방화벽: 관리자 권한이면 8000번 포트를 사설 네트워크에 연다
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($admin) {
-  if (-not (Get-NetFirewallRule -DisplayName 'MirrorStep 분석 서버' -ErrorAction SilentlyContinue)) {
-    New-NetFirewallRule -DisplayName 'MirrorStep 분석 서버' -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private | Out-Null
+  if (-not (Get-NetFirewallRule -DisplayName 'MirrorStep 팀 서버' -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -DisplayName 'MirrorStep 팀 서버' -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private | Out-Null
     Say "방화벽에서 8000번 포트를 열었어요 (사설 네트워크만)." Green
   }
 } else {
@@ -34,7 +27,5 @@ if ($admin) {
 }
 
 $static = Join-Path (Split-Path -Parent $here) "dist"
-Push-Location (Join-Path $here "models")
-& $vpy -m mirrorstep_server --port 8000 --model $model --static $static --data (Join-Path $here "data")
-Pop-Location
+& $vpy -m mirrorstep_server --port 8000 --static $static --data (Join-Path $here "data")
 Read-Host "서버가 꺼졌어요. 엔터를 누르면 닫혀요"

@@ -1928,32 +1928,308 @@ input[type='range'] {
   margin: 0;
 }
 
-/* 직접 확대 */
-.yt-zoom {
-  position: absolute;
-  inset: 0;
-  transform-origin: 0 0;
-  will-change: transform;
+
+/* ───── 연습 화면 (단순화판) ───── */
+.player2 {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
 }
-.zoom-edit-layer {
+.p-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.p-title {
+  background: none;
+  border: 0;
+  text-align: left;
+  min-width: 0;
+  padding: 2px 4px;
+}
+.p-title h1 {
+  font-size: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.p-stage {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  max-height: 62dvh;
+  width: 100%;
+  background: #000;
+  overflow: hidden;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.p-stage.wide {
+  aspect-ratio: auto;
+  max-height: none;
+  height: 100%;
+  border-radius: 16px;
+}
+.video-wrap {
   position: absolute;
   inset: 0;
+}
+.video-wrap.mirror {
+  transform: scaleX(-1);
+}
+.stage-video {
   width: 100%;
   height: 100%;
-  z-index: 5;
-  cursor: crosshair;
-  touch-action: none;
+  object-fit: contain;
+  display: block;
+  background: #000;
 }
-.zoom-panel {
-  border-color: #ff6fae;
-}
-.tl-tick {
+.stage-wait {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
-  width: 2px;
-  margin-left: -1px;
-  background: #ff6fae;
+  inset: 0;
+}
+.now-sec {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  background: rgba(11, 12, 14, 0.85);
+  border-radius: 10px;
+  padding: 6px 12px;
+  font-weight: 800;
+  font-size: 15px;
   pointer-events: none;
-  opacity: 0.85;
+}
+.p-controls {
+  padding: 4px 16px 20px;
+}
+.p-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 34%);
+  gap: 16px;
+  padding: 0 16px 16px;
+  min-height: 0;
+}
+.p-main {
+  min-height: 0;
+  display: flex;
+}
+.p-main .p-stage {
+  height: calc(100dvh - 90px);
+}
+.p-side {
+  overflow-y: auto;
+  max-height: calc(100dvh - 90px);
+}
+.p-side .p-controls {
+  padding: 0;
+}
+.p-side .side-set {
+  margin-top: 14px;
+}
+.upload-bar {
+  margin: 0 16px 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+}
+/* 구간 바 */
+.tl-sec {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #6b707a;
+  box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  padding-left: 6px;
+}
+.tl-sec:nth-child(even) {
+  background: #7d828c;
+}
+.tl-sec.on {
+  background: #9aa0aa;
+}
+.tl-sec span {
+  font-size: 11px;
+  font-weight: 700;
+  color: #111;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+/* 구간 바로가기 */
+.sec-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+.sec-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-weight: 700;
+  font-size: 14px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+.sec-chip.on {
+  border-color: #fff;
+}
+.sec-chip.looping {
+  background: var(--lime);
+  color: var(--lime-ink);
+  border-color: var(--lime);
+}
+.sec-chip.add {
+  border-style: dashed;
+  color: var(--muted);
+}
+.sec-chip.add.on {
+  color: var(--text);
+}
+.sec-no {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 12px;
+}
+.sec-chip.looping .sec-no {
+  background: rgba(0, 0, 0, 0.15);
+}
+.sec-panel {
+  border-color: #7fe0ff;
+}
+.sec-add {
+  display: grid;
+  gap: 8px;
+}
+.sec-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sec-names .lp-btn {
+  height: 32px;
+  padding: 0 10px;
+}
+.sec-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.sec-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px;
+  border-radius: 10px;
+}
+.sec-list li.on {
+  background: rgba(255, 255, 255, 0.05);
+}
+.sec-name {
+  flex: 1 1 8em;
+  min-width: 6em;
+  padding: 8px;
+}
+.sec-end {
+  min-width: 4.5em;
+}
+.sec-list .x,
+.sec-end .x {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  padding: 4px 6px;
+}
+.lp-opts .lp-btn {
+  height: 32px;
+}
+/* 폰 리모컨 */
+.remote-card {
+  text-align: center;
+}
+.remote-code {
+  font-size: 44px;
+  font-weight: 900;
+  letter-spacing: 0.15em;
+  color: var(--lime);
+  margin: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+.remote-url {
+  display: block;
+  word-break: break-all;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+.remote-join,
+.remote-pad {
+  max-width: 520px;
+  margin: 0 auto;
+  display: grid;
+  gap: 12px;
+}
+.remote-input {
+  font-size: 28px;
+  letter-spacing: 0.2em;
+  text-align: center;
+}
+.remote-big {
+  height: 110px;
+  border-radius: 24px;
+  border: 0;
+  background: var(--lime);
+  color: var(--lime-ink);
+  font-size: 30px;
+  font-weight: 900;
+}
+.remote-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.remote-grid button {
+  height: 64px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 17px;
+  font-weight: 800;
+}
+.remote-grid button.on {
+  background: var(--lime);
+  color: var(--lime-ink);
+}
+.remote-loop,
+.remote-now {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  font-weight: 800;
+}
+.remote-loop {
+  color: var(--lime);
+}
+.remote-pad .sec-chip {
+  min-height: 48px;
+  font-size: 16px;
 }

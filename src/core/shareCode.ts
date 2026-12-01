@@ -1,6 +1,7 @@
-// 공유 코드: 세트리스트·곡(유튜브 링크, 파트, 멤버 이름, 저장한 구간, 박자)을 글자 하나로 묶어
-// 카카오톡 등으로 보내고 붙여넣어 연다. 서버가 필요 없다. 영상 자체와 화면 속 사람 위치는 담지 않는다.
-import type { Beats, Loop, Member, Part } from './types';
+// 공유 코드: 세트리스트·곡(유튜브 링크, 구간)을 글자 하나로 묶어
+// 카카오톡 등으로 보내고 붙여넣어 연다. 서버가 필요 없다. 영상 자체는 담지 않는다.
+import { normalizeSections } from './song';
+import type { Section } from './types';
 
 export interface SharedSong {
   title: string;
@@ -9,12 +10,7 @@ export interface SharedSong {
   duration: number;
   width: number;
   height: number;
-  members: Member[];
-  parts: Part[];
-  loops: Loop[];
-  beats?: Beats;
-  /** 보낸 사람이 정한 직접 확대 지점 [시간, x, y, w, h] */
-  zoom?: [number, number, number, number, number][];
+  sections: Section[];
 }
 
 export interface SharedPayload {
@@ -59,11 +55,7 @@ function compact(p: SharedPayload): unknown {
       d: r2(x.duration),
       w: x.width,
       h: x.height,
-      m: x.members.map((m) => [m.trackId, m.name, m.color, m.hidden ? 1 : 0]),
-      p: x.parts.map((q) => [r2(q.start), r2(q.end), q.trackIds, q.type, q.label ?? '']),
-      l: x.loops.map((q) => [q.name, r2(q.start), r2(q.end)]),
-      b: x.beats ? [x.beats.bpm, r2(x.beats.countOneAt)] : undefined,
-      z: x.zoom?.length ? x.zoom.map((k) => [r2(k[0]), Math.round(k[1]), Math.round(k[2]), Math.round(k[3]), Math.round(k[4])]) : undefined,
+      c: x.sections.map((q) => (q.end !== undefined ? [q.name, r2(q.start), r2(q.end)] : [q.name, r2(q.start)])),
     })),
   };
 }
@@ -75,38 +67,24 @@ function expand(raw: unknown): SharedPayload {
   if (!o || o.v !== 1 || !Array.isArray(o.s)) throw new ShareCodeError('공유 코드 형식이 맞지 않아요.');
   const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
   const num = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+  const arr = (v: unknown) => (Array.isArray(v) ? (v as unknown[][]).filter(Array.isArray) : []);
   const songs: SharedSong[] = (o.s as Record<string, unknown>[]).slice(0, 100).map((x) => {
-    const bpm = Array.isArray(x.b) ? num(x.b[0]) : 0;
-    const one = Array.isArray(x.b) ? num(x.b[1]) : 0;
+    let sections: Section[];
+    if (Array.isArray(x.c)) sections = arr(x.c).map((q) => ({ name: str(q[0], '구간'), start: num(q[1]), end: q.length > 2 ? num(q[2]) : undefined }));
+    else {
+      // 예전 코드: 파트 이름 + 저장한 반복 구간
+      sections = [
+        ...arr(x.p).filter((q) => str(q[4])).map((q) => ({ name: str(q[4]), start: num(q[0]) })),
+        ...arr(x.l).map((q) => ({ name: str(q[0], '구간'), start: num(q[1]), end: num(q[2]) })),
+      ];
+    }
     return {
       title: str(x.t, '제목 없음').slice(0, 200),
       youtubeId: typeof x.y === 'string' && /^[A-Za-z0-9_-]{11}$/.test(x.y) ? x.y : undefined,
       duration: num(x.d),
       width: num(x.w, 1280) || 1280,
       height: num(x.h, 720) || 720,
-      members: (Array.isArray(x.m) ? x.m : []).map((m: unknown[]) => ({
-        trackId: num(m[0]),
-        name: str(m[1]).slice(0, 40),
-        color: /^#[0-9a-fA-F]{3,8}$/.test(str(m[2])) ? str(m[2]) : '#8C929C',
-        hidden: m[3] === 1 ? true : undefined,
-      })),
-      parts: (Array.isArray(x.p) ? x.p : []).map((q: unknown[]) => ({
-        start: num(q[0]),
-        end: num(q[1]),
-        trackIds: Array.isArray(q[2]) ? (q[2] as unknown[]).map((v) => num(v)) : [],
-        type: (['all', 'solo', 'center', 'unit'].includes(str(q[3])) ? q[3] : 'all') as Part['type'],
-        source: 'manual' as const,
-        label: str(q[4]) || undefined,
-      })),
-      loops: (Array.isArray(x.l) ? x.l : []).map((q: unknown[]) => ({ name: str(q[0], '구간').slice(0, 40), start: num(q[1]), end: num(q[2]) })),
-      // 박자 시간 목록은 BPM과 1박 위치로 받는 쪽에서 다시 만든다
-      beats: bpm > 0 ? { bpm, countOneAt: one, times: [] } : undefined,
-      zoom: Array.isArray(x.z)
-        ? (x.z as unknown[])
-            .slice(0, 5000)
-            .filter((k): k is number[] => Array.isArray(k) && k.length === 5 && k.every((v) => typeof v === 'number' && Number.isFinite(v)) && k[3] > 0 && k[4] > 0)
-            .map((k) => [k[0], k[1], k[2], k[3], k[4]] as [number, number, number, number, number])
-        : undefined,
+      sections: normalizeSections(sections.slice(0, 200)),
     };
   });
   if (songs.length === 0) throw new ShareCodeError('공유 코드에 곡이 없어요.');

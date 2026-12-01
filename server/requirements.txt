@@ -1,13 +1,5 @@
-# MirrorStep 분석 서버
-# PyTorch(GPU)는 install_windows.bat 이 먼저 CUDA 버전으로 설치한다.
-ultralytics>=8.3.150
+# MirrorStep 팀 서버 (영상·구간 보관, 폰 리모컨 중계). GPU·AI 모델은 필요 없어요.
 fastapi>=0.115
 uvicorn[standard]>=0.30
 python-multipart>=0.0.9
-opencv-python-headless>=4.9
-numpy>=1.26
-scipy>=1.11
-librosa>=0.10
-imageio-ffmpeg>=0.5
-lap>=0.5.12
 starlette>=0.39  # 영상 부분 요청(Range) 지원

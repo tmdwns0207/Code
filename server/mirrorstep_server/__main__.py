@@ -28,14 +28,12 @@ def lan_addresses() -> list[str]:
 
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
-    p = argparse.ArgumentParser(description="MirrorStep 분석 서버")
+    p = argparse.ArgumentParser(description="MirrorStep 팀 서버")
     p.add_argument("--password", default=os.environ.get("MIRRORSTEP_PASSWORD"), help="팀 비밀번호 (앱에 같은 값을 넣는다)")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = 같은 와이파이의 다른 기기에서도 접속")
-    p.add_argument("--data", default=str(root / "data"), help="분석 결과 저장 폴더")
+    p.add_argument("--data", default=str(root / "data"), help="팀 곡(영상·구간) 저장 폴더")
     p.add_argument("--static", default=str(root.parent / "dist"), help="앱 화면 폴더 (npm run build 결과)")
-    p.add_argument("--model", default="yolo11m-pose.pt", help="YOLO 포즈 모델 (GPU가 약하면 yolo11s-pose.pt)")
-    p.add_argument("--device", default=None, help="예: 0 (첫 번째 GPU), cpu")
     a = p.parse_args()
     if not a.password:
         p.error("--password 로 팀 비밀번호를 정해주세요 (4자 이상).")
@@ -43,19 +41,16 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     import uvicorn
 
-    from .main import create_app, gpu_name
+    from .main import create_app
 
     static = Path(a.static)
-    app = create_app(a.password, Path(a.data), static if static.exists() else None, default_model=a.model, device=a.device)
-    gpu = gpu_name()
+    app = create_app(a.password, Path(a.data), static if static.exists() else None)
     print()
-    print("  MirrorStep 분석 서버")
-    print(f"  GPU: {gpu or '없음 (CPU로 분석, 느림)'}")
-    print(f"  모델: {a.model}")
+    print("  MirrorStep 팀 서버")
     for ip in lan_addresses() or ["<이 PC의 IP>"]:
         print(f"  앱에 넣을 서버 주소: http://{ip}:{a.port}")
     if static.exists():
-        print("  폰·태블릿은 위 주소를 브라우저로 열면 앱이 바로 열려요.")
+        print("  폰·태블릿은 위 주소를 브라우저로 열면 앱이 바로 열려요 (폰 리모컨도 여기서).")
     print()
     uvicorn.run(app, host=a.host, port=a.port, log_level="warning")
 

@@ -89,6 +89,8 @@ export function LoopPanel({
   onPick,
   onClose,
   saveButton,
+  loopTimes = 0,
+  options,
 }: {
   draft: Draft;
   /** 바에서 고르는 중이면 다음에 정할 쪽 */
@@ -102,6 +104,10 @@ export function LoopPanel({
   onPick: () => void;
   onClose: () => void;
   saveButton?: React.ReactNode;
+  /** 정한 반복 횟수 (0 = 계속) */
+  loopTimes?: number;
+  /** 반복 횟수·앞뒤 여유 고르기 */
+  options?: React.ReactNode;
 }) {
   const status =
     picking === 'a'
@@ -109,7 +115,7 @@ export function LoopPanel({
       : picking === 'b'
         ? '이제 바에서 끝낼 곳을 누르세요'
         : loopOn && draft.a !== null && draft.b !== null
-          ? `${fmtClockFine(draft.a)} – ${fmtClockFine(draft.b)} 반복 중 (${loopCount}회째)`
+          ? `${fmtClockFine(draft.a)} – ${fmtClockFine(draft.b)} 반복 중 (${loopTimes ? `${loopCount}/${loopTimes}회` : `${loopCount}회째`})`
           : draft.a === null
             ? '시작과 끝을 정하면 바로 반복해요'
             : '끝을 정하면 바로 반복해요';
@@ -124,6 +130,7 @@ export function LoopPanel({
       </div>
       <PointRow label="시작" value={draft.a} onSet={onStart} onNow={onNowStart} />
       <PointRow label="끝" value={draft.b} onSet={onEnd} onNow={onNowEnd} />
+      {options}
       <div className="lp-foot">
         <button className={`lp-btn${picking ? ' armed' : ''}`} onClick={onPick}>
           {picking ? '바에서 고르기 취소' : '바에서 차례로 고르기'}

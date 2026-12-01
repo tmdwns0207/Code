@@ -24,7 +24,7 @@ export function ShareCodeDialog({ code, note, onClose, extra }: { code: string; 
     <div className="help-overlay" role="dialog" aria-label="공유 코드" onClick={onClose}>
       <div className="card share-card" onClick={(e) => e.stopPropagation()}>
         <h2>공유 코드</h2>
-        <p className="muted small">카카오톡 등으로 보내면, 받은 사람은 MirrorStep 처음 화면의 "공유 코드로 열기"에 붙여넣어 같은 곡·파트·구간으로 연습해요.</p>
+        <p className="muted small">카카오톡 등으로 보내면, 받은 사람은 MirrorStep 처음 화면의 "공유 코드로 열기"에 붙여넣어 같은 곡·구간으로 연습해요.</p>
         {note && <p className="warn small">{note}</p>}
         <textarea ref={box} className="input code-box" readOnly value={text} onFocus={(e) => e.currentTarget.select()} rows={5} />
         <div className="row gap">

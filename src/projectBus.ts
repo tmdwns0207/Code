@@ -1,5 +1,5 @@
 // 프로젝트 고치기 통로: 화면에 열려 있으면 그 화면의 상태로, 아니면 저장소에 바로 쓴다.
-// (백그라운드 분석이 끝났을 때 어느 화면에 있든 결과가 반영되게)
+// (팀에 올리기가 끝났을 때 어느 화면에 있든 반영되게)
 
 import { getProject, putProject } from './core/storage';
 import type { ProjectRecord } from './core/types';

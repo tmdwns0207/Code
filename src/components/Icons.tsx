@@ -52,10 +52,11 @@ export const IconRoute = ({ size }: P) => (
     <path d="M9.2 14.8l5.6-5.6" />
   </svg>
 );
-export const IconZoom = ({ size }: P) => (
+export const IconRemote = ({ size }: P) => (
   <svg {...base(size)}>
-    <circle cx="11" cy="11" r="6.5" />
-    <path d="M16 16l4.5 4.5M11 8v6M8 11h6" />
+    <rect x="7" y="2.5" width="10" height="19" rx="3" />
+    <circle cx="12" cy="8" r="2" />
+    <path d="M10 13.5h4M10 16.5h4" />
   </svg>
 );
 export const IconPlay = ({ size }: P) => (

@@ -1,32 +1,27 @@
 import { useRef, useState } from 'react';
-import { partColor } from '../core/parts';
-import type { Member, Part } from '../core/types';
+import { sectionEnd } from '../core/song';
+import type { Section } from '../core/types';
 
-/** 파트 색 타임라인. 누르거나 끌어서 이동 (반복 구간은 '구간 반복' 패널에서 정한다) */
+/** 구간이 표시된 재생 바. 누르거나 끌어서 이동 (반복 구간은 '구간 반복' 패널에서 정한다) */
 export function Timeline({
-  parts,
+  sections,
+  current,
   duration,
   time,
   loop,
-  loopOn,
-  byId,
-  focusId,
   onSeek,
   mark,
-  ticks,
 }: {
-  parts: Part[];
+  sections: Section[];
+  /** 지금 구간 번호 (-1 = 없음) */
+  current: number;
   duration: number;
   time: number;
+  /** 반복 중인 범위 (앞뒤 여유 포함) */
   loop: { a: number; b: number } | null;
-  loopOn: boolean;
-  byId: Map<number, Member>;
-  focusId: number | null;
   onSeek: (t: number) => void;
   /** 구간 시작만 정했을 때 표시 */
   mark?: number | null;
-  /** 확대 지점 시간 (편집 중 표시) */
-  ticks?: number[];
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const down = useRef(false);
@@ -38,8 +33,6 @@ export function Timeline({
     const r = ref.current!.getBoundingClientRect();
     return Math.max(0, Math.min(d, ((clientX - r.left) / r.width) * d));
   };
-
-  const shown = loopOn ? loop : null;
   const head = scrub ?? time;
 
   return (
@@ -72,20 +65,18 @@ export function Timeline({
       }}
     >
       <div className="tl-track">
-        {parts.map((p, i) => {
-          const isFocus = focusId !== null && p.type !== 'all' && p.trackIds.includes(focusId);
-          return (
-            <div
-              key={i}
-              className={`tl-seg${p.type === 'all' ? ' all' : ''}${isFocus ? ' focus' : ''}`}
-              style={{ left: pct(p.start), width: pct(p.end - p.start), background: partColor(p, byId) }}
-            />
-          );
-        })}
+        {sections.map((s, i) => (
+          <div
+            key={`${s.start}-${i}`}
+            className={`tl-sec${i === current ? ' on' : ''}${s.end !== undefined ? ' saved' : ''}`}
+            style={{ left: pct(s.start), width: pct(sectionEnd(sections, i, d) - s.start) }}
+          >
+            <span>{s.name}</span>
+          </div>
+        ))}
       </div>
-      {shown && <div className="tl-loop" style={{ left: pct(shown.a), width: pct(shown.b - shown.a) }} />}
+      {loop && <div className="tl-loop" style={{ left: pct(loop.a), width: pct(loop.b - loop.a) }} />}
       {mark !== undefined && mark !== null && <div className="tl-mark" style={{ left: pct(mark) }} />}
-      {ticks?.map((t, i) => <div key={i} className="tl-tick" style={{ left: pct(t) }} />)}
       <div className="tl-head" style={{ left: pct(head) }} />
     </div>
   );

@@ -1,5 +1,6 @@
-// IndexedDB: 프로젝트(분석 JSON)와 영상 Blob을 기기에 저장해 오프라인에서도 연습할 수 있게 한다.
+// IndexedDB: 곡과 영상 Blob을 기기에 저장해 오프라인에서도 연습할 수 있게 한다.
 
+import { migrateRecord } from './song';
 import type { ProjectRecord, Setlist } from './types';
 
 const DB_NAME = 'mirrorstep';
@@ -39,13 +40,27 @@ function run<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore)
   );
 }
 
-export async function listProjects(): Promise<ProjectRecord[]> {
-  const all = await run<ProjectRecord[]>('projects', 'readonly', (s) => s.getAll() as IDBRequest<ProjectRecord[]>);
-  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+/** 예전 형식은 읽을 때 지금 형식으로 바꿔 다시 저장하고, 데모는 지운다 */
+async function upgrade(raw: unknown): Promise<ProjectRecord | undefined> {
+  const rec = migrateRecord(raw);
+  const r = raw as { id?: string; song?: unknown } | undefined;
+  if (!rec) {
+    if (r?.id) await run('projects', 'readwrite', (s) => s.delete(r.id!)).catch(() => {});
+    return undefined;
+  }
+  if (!r?.song) await run('projects', 'readwrite', (s) => s.put(rec)).catch(() => {});
+  return rec;
 }
 
-export function getProject(id: string): Promise<ProjectRecord | undefined> {
-  return run<ProjectRecord | undefined>('projects', 'readonly', (s) => s.get(id) as IDBRequest<ProjectRecord | undefined>);
+export async function listProjects(): Promise<ProjectRecord[]> {
+  const all = await run<unknown[]>('projects', 'readonly', (s) => s.getAll());
+  const recs = (await Promise.all(all.map(upgrade))).filter((x): x is ProjectRecord => !!x);
+  return recs.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function getProject(id: string): Promise<ProjectRecord | undefined> {
+  const raw = await run<unknown>('projects', 'readonly', (s) => s.get(id));
+  return raw ? upgrade(raw) : undefined;
 }
 
 export async function putProject(p: ProjectRecord): Promise<void> {

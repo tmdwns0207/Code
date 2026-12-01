@@ -1,41 +1,16 @@
-// 팀 분석 서버(팀원 GPU PC)와 통신: 연결 확인, 영상 올리기, 진행 상황, 결과 받기
+// 팀 서버(팀원 PC)와 통신: 연결 확인, 영상 올리기, 팀 곡 저장, 리모컨 중계
 // 서버 주소·팀 비밀번호는 이 기기에만 저장한다.
-
-import type { Beats, Part, Stage, TrackSample } from '../core/types';
 
 export interface ServerConfig {
   url: string;
   password: string;
-  /** 연결 확인을 통과한 적이 있는지 (자동 분석 위치 판단용) */
+  /** 연결 확인을 통과한 적이 있는지 */
   verified?: boolean;
 }
 
 export interface ServerInfo {
   authorized: boolean;
-  gpu?: string | null;
-  model?: string;
   version?: string;
-}
-
-export interface ServerResult {
-  width: number;
-  height: number;
-  fps: number;
-  duration: number;
-  sampleRate: number;
-  tracks: Record<string, TrackSample[]>;
-  beats: Beats | null;
-  parts: Part[];
-  /** 무대 위 인원 (알려주지 않았으면 서버 추정) */
-  members?: number;
-  /** 관객으로 보고 뺀 ID */
-  excluded?: number[];
-}
-
-export interface ServerProgress {
-  stage: 'uploading' | 'queued' | 'detecting' | 'linking' | 'beats' | 'done';
-  ratio: number;
-  etaSec?: number | null;
 }
 
 export class ServerError extends Error {}
@@ -56,7 +31,7 @@ export function loadServerConfig(): ServerConfig {
   } catch {
     /* 저장소를 못 쓰는 환경 */
   }
-  // 앱을 분석 서버가 직접 내보낸 경우(http://PC주소:8000) 같은 주소를 기본으로
+  // 앱을 팀 서버가 직접 내보낸 경우(http://PC주소:8000) 같은 주소를 기본으로
   const sameOrigin = location.protocol === 'http:' || location.protocol === 'https:' ? location.origin : '';
   return { url: sameOrigin, password: '' };
 }
@@ -94,8 +69,8 @@ export async function call<T>(c: ServerConfig, path: string, init: RequestInit =
   } catch {
     throw new ServerError(
       location.protocol === 'https:' && normalizeUrl(c.url).startsWith('http:')
-        ? '이 화면(https)에서는 http 분석 서버에 연결할 수 없어요. 서버 주소를 브라우저로 직접 열어 그 화면에서 분석하거나, Windows 앱을 쓰세요.'
-        : '분석 서버에 연결할 수 없어요. 서버 PC가 켜져 있는지, 같은 와이파이인지, 주소·포트가 맞는지 확인하세요.',
+        ? '이 화면(https)에서는 http 팀 서버에 연결할 수 없어요. 서버 주소를 브라우저로 직접 열거나 Windows 앱을 쓰세요.'
+        : '팀 서버에 연결할 수 없어요. 서버 PC가 켜져 있는지, 같은 와이파이인지, 주소·포트가 맞는지 확인하세요.',
     );
   }
   if (res.status === 401) throw new ServerError('팀 비밀번호가 맞지 않아요.');
@@ -115,7 +90,7 @@ export async function call<T>(c: ServerConfig, path: string, init: RequestInit =
 
 export async function checkServer(c: ServerConfig): Promise<ServerInfo> {
   const info = await call<ServerInfo & { app?: string }>(c, '/api/health');
-  if (info.app !== 'mirrorstep') throw new ServerError('이 주소는 MirrorStep 분석 서버가 아니에요.');
+  if (info.app !== 'mirrorstep') throw new ServerError('이 주소는 MirrorStep 팀 서버가 아니에요.');
   if (!info.authorized) throw new ServerError('팀 비밀번호가 맞지 않아요.');
   return info;
 }
@@ -126,7 +101,7 @@ export function upload<T = { id: string; status: string }>(
   fields: Record<string, string>,
   onProgress: (r: number) => void,
   signal: AbortSignal,
-  path = '/api/jobs',
+  path = '/api/projects',
   filename = 'video.mp4',
 ): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -150,39 +125,11 @@ export function upload<T = { id: string; status: string }>(
     xhr.onerror = () => reject(new ServerError('영상을 올리는 중 연결이 끊겼어요. 같은 와이파이인지 확인하세요.'));
     signal.addEventListener('abort', () => {
       xhr.abort();
-      reject(new DOMException('분석을 멈췄어요.', 'AbortError'));
+      reject(new DOMException('올리기를 멈췄어요.', 'AbortError'));
     });
     const form = new FormData();
     form.append('video', video, filename);
     for (const [k, v] of Object.entries(fields)) form.append(k, v);
     xhr.send(form);
   });
-}
-
-export async function analyzeOnServer(
-  c: ServerConfig,
-  video: Blob,
-  opts: { expectedMembers?: number; stage?: Stage; onProgress: (p: ServerProgress) => void; signal: AbortSignal },
-): Promise<ServerResult> {
-  const fields: Record<string, string> = {};
-  if (opts.expectedMembers) fields.expectedMembers = String(opts.expectedMembers);
-  if (opts.stage) fields.stageCorners = JSON.stringify(opts.stage.corners);
-  opts.onProgress({ stage: 'uploading', ratio: 0 });
-  const job = await upload(c, video, fields, (r) => opts.onProgress({ stage: 'uploading', ratio: r }), opts.signal);
-  const cancel = () => void call(c, `/api/jobs/${job.id}`, { method: 'DELETE' }).catch(() => {});
-  opts.signal.addEventListener('abort', cancel);
-  try {
-    for (;;) {
-      if (opts.signal.aborted) throw new DOMException('분석을 멈췄어요.', 'AbortError');
-      const j = await call<{ status: string; stage: string; progress: number; etaSec: number | null; error: string | null }>(c, `/api/jobs/${job.id}`);
-      if (j.status === 'done') break;
-      if (j.status === 'error') throw new ServerError(`서버 분석 실패: ${j.error ?? '알 수 없는 오류'}`);
-      if (j.status === 'cancelled') throw new DOMException('분석을 멈췄어요.', 'AbortError');
-      opts.onProgress({ stage: (j.status === 'queued' ? 'queued' : j.stage) as ServerProgress['stage'], ratio: j.progress, etaSec: j.etaSec });
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-    return await call<ServerResult>(c, `/api/jobs/${job.id}/result`);
-  } finally {
-    opts.signal.removeEventListener('abort', cancel);
-  }
 }

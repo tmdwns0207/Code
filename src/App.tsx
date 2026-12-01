@@ -1,18 +1,21 @@
 import { useEffect, useState } from 'react';
 import { Home } from './screens/Home';
 import { PlayerScreen } from './screens/Player';
-import { SetupScreen } from './screens/Setup';
+import { RemoteScreen } from './screens/Remote';
 import { useProject } from './useProject';
 import type { Setlist } from './core/types';
 
-type Route = { name: 'home' } | { name: 'setup'; id: string } | { name: 'play'; id: string } | { name: 'set'; setId: string; index: number };
+type Route = { name: 'home' } | { name: 'play'; id: string } | { name: 'set'; setId: string; index: number } | { name: 'remote'; code?: string };
 
-// 주소 형식: #setup-<프로젝트ID>, #play-<프로젝트ID>, 비어 있으면 처음 화면
+// 주소 형식: #play-<곡ID>, #set-<세트ID>-<번호>, #remote(-<코드>), 비어 있으면 처음 화면
 // (웹 링크에서는 '#' 뒤에 영문·숫자·하이픈만 쓸 수 있어 이 형식을 쓴다)
 function parseHash(): Route {
   const h = window.location.hash.replace(/^#/, '');
-  const m = h.match(/^(setup|play)-([A-Za-z0-9-]+)$/);
-  if (m) return { name: m[1] as 'setup' | 'play', id: m[2] };
+  // 예전 주소(#setup-…)는 연습 화면으로
+  const m = h.match(/^(?:setup|play)-([A-Za-z0-9-]+)$/);
+  if (m) return { name: 'play', id: m[1] };
+  const rm = h.match(/^remote(?:-(\d{6}))?$/);
+  if (rm) return { name: 'remote', code: rm[1] };
   const sm = h.match(/^set-([A-Za-z0-9-]+)-(\d+)$/);
   if (sm) return { name: 'set', setId: sm[1], index: Number(sm[2]) };
   return { name: 'home' };
@@ -20,7 +23,7 @@ function parseHash(): Route {
 
 export const routes = {
   home: '',
-  setup: (id: string) => `setup-${id}`,
+  remote: 'remote',
   play: (id: string) => `play-${id}`,
   /** 세트리스트의 i번째 곡 (0부터) */
   set: (setId: string, i: number) => `set-${setId}-${i}`,
@@ -60,8 +63,9 @@ export function App() {
   }, []);
 
   if (route.name === 'home') return <Home />;
+  if (route.name === 'remote') return <RemoteScreen key={route.code ?? ''} code={route.code} />;
   if (route.name === 'set') return <SetRoute key={`${route.setId}-${route.index}`} setId={route.setId} index={route.index} />;
-  return <ProjectRoute key={route.id} id={route.id} screen={route.name} />;
+  return <ProjectRoute key={route.id} id={route.id} />;
 }
 
 /** 세트리스트 이어 재생: i번째 곡을 연습 화면으로 열고, 앞뒤 곡 정보를 넘긴다 */
@@ -74,7 +78,7 @@ function SetRoute({ setId, index }: { setId: string; index: number }) {
       const sl = await getSetlist(setId);
       if (!sl) return alive && setCtx('missing');
       const recs = await Promise.all(sl.items.map((id) => getProject(id)));
-      const songs = sl.items.flatMap((id, i) => (recs[i] ? [{ id, title: recs[i]!.analysis.project.title }] : []));
+      const songs = sl.items.flatMap((id, i) => (recs[i] ? [{ id, title: recs[i]!.song.project.title }] : []));
       if (!alive) return;
       if (!songs.length) return setCtx('missing');
       setCtx({ setlist: sl, songs, index: Math.min(index, songs.length - 1) });
@@ -94,7 +98,7 @@ function SetRoute({ setId, index }: { setId: string; index: number }) {
       </div>
     );
   const song = ctx.songs[ctx.index];
-  return <ProjectRoute key={song.id} id={song.id} screen="play" setCtx={ctx} />;
+  return <ProjectRoute key={song.id} id={song.id} setCtx={ctx} />;
 }
 
 export interface SetContext {
@@ -103,13 +107,13 @@ export interface SetContext {
   index: number;
 }
 
-function ProjectRoute({ id, screen, setCtx }: { id: string; screen: 'setup' | 'play'; setCtx?: SetContext }) {
+function ProjectRoute({ id, setCtx }: { id: string; setCtx?: SetContext }) {
   const p = useProject(id);
   if (p.state.status === 'loading') return <div className="center-msg">불러오는 중…</div>;
   if (p.state.status === 'missing')
     return (
       <div className="center-msg">
-        <p>프로젝트를 찾을 수 없어요. 이 기기에 저장된 프로젝트만 열 수 있어요.</p>
+        <p>곡을 찾을 수 없어요. 이 기기에 저장된 곡만 열 수 있어요.</p>
         <button className="btn" onClick={() => go(routes.home)}>
           처음으로
         </button>
@@ -119,7 +123,7 @@ function ProjectRoute({ id, screen, setCtx }: { id: string; screen: 'setup' | 'p
   const record = p.state.record;
   const conflict = p.sync.conflict && (
     <div className="conflict-bar" role="alert">
-      <span className="grow">다른 팀원이 먼저 이름·파트를 고쳤어요. 어느 쪽으로 맞출까요?</span>
+      <span className="grow">다른 팀원이 먼저 구간·제목을 고쳤어요. 어느 쪽으로 맞출까요?</span>
       <button className="btn small primary" onClick={() => void p.takeServer()}>
         팀원 것 불러오기
       </button>
@@ -131,11 +135,7 @@ function ProjectRoute({ id, screen, setCtx }: { id: string; screen: 'setup' | 'p
   return (
     <>
       {conflict}
-      {screen === 'setup' ? (
-        <SetupScreen record={record} update={p.update} videoUrl={p.videoUrl} />
-      ) : (
-        <PlayerScreen record={record} update={p.update} videoUrl={p.videoUrl} attachVideo={p.attachVideo} videoError={p.sync.videoError} setCtx={setCtx} />
-      )}
+      <PlayerScreen record={record} update={p.update} videoUrl={p.videoUrl} attachVideo={p.attachVideo} videoError={p.sync.videoError} setCtx={setCtx} />
     </>
   );
 }

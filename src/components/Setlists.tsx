@@ -28,7 +28,7 @@ export function Setlists({ projects, onChanged }: { projects: ProjectRecord[] | 
 
   async function share(s: Setlist) {
     const r = await makeShareCode({ setlist: s });
-    setCode({ code: r.code, note: r.fileSongs ? `영상 파일로 연 곡 ${r.fileSongs}개는 받은 사람도 같은 영상 파일이 있어야 해요 (곡 이름·파트·구간만 전달돼요).` : undefined });
+    setCode({ code: r.code, note: r.fileSongs ? `영상 파일로 연 곡 ${r.fileSongs}개는 받은 사람도 같은 영상 파일이 있어야 해요 (곡 이름·구간만 전달돼요).` : undefined });
   }
 
   if (editing)
@@ -57,7 +57,7 @@ export function Setlists({ projects, onChanged }: { projects: ProjectRecord[] | 
       <ul className="project-list">
         {sets?.map((s) => {
           const songs = songsOf(s);
-          const total = songs.reduce((t, p) => t + (p.analysis.project.video.duration || 0), 0);
+          const total = songs.reduce((t, p) => t + (p.song.project.video.duration || 0), 0);
           return (
             <li key={s.id} className="card project-item set-item">
               <button className="thumb-sm set-thumb" onClick={() => songs.length && playSetSong(s.id, 0)} aria-label={`${s.title} 처음부터 재생`}>
@@ -68,7 +68,7 @@ export function Setlists({ projects, onChanged }: { projects: ProjectRecord[] | 
                 <div className="muted small">
                   {songs.length}곡{total > 0 ? ` · ${fmtTime(total)}` : ''} · 곡 사이 {s.gap}초
                 </div>
-                <div className="muted tiny set-songs">{songs.map((p) => p.analysis.project.title).join(' → ')}</div>
+                <div className="muted tiny set-songs">{songs.map((p) => p.song.project.title).join(' → ')}</div>
               </div>
               <div className="item-actions">
                 <button className="btn small primary" disabled={!songs.length} onClick={() => playSetSong(s.id, 0)}>
@@ -107,7 +107,7 @@ function SetlistEditor({ initial, projects, onDone }: { initial: Setlist; projec
   const [link, setLink] = useState('');
   const [pick, setPick] = useState('');
   const [err, setErr] = useState<string | null>(null);
-  const all = [...projects.filter((p) => !p.isDemo), ...extra.filter((x) => !projects.some((p) => p.id === x.id))];
+  const all = [...projects, ...extra.filter((x) => !projects.some((p) => p.id === x.id))];
   const byId = new Map(all.map((p) => [p.id, p]));
   const items = s.items.filter((id) => byId.has(id));
   const move = (i: number, d: number) => {
@@ -157,11 +157,11 @@ function SetlistEditor({ initial, projects, onDone }: { initial: Setlist; projec
             <li key={`${id}-${i}`} className="set-row">
               <span className="set-no">{i + 1}</span>
               <span className="grow set-name">
-                {p.analysis.project.title}
+                {p.song.project.title}
                 <span className="muted tiny">
                   {' '}
-                  {p.analysis.project.video.youtubeId ? '유튜브' : '영상 파일'}
-                  {p.analysis.project.video.duration ? ` · ${fmtTime(p.analysis.project.video.duration)}` : ''}
+                  {p.song.project.video.youtubeId ? '유튜브' : '영상 파일'}
+                  {p.song.project.video.duration ? ` · ${fmtTime(p.song.project.video.duration)}` : ''}
                 </span>
               </span>
               <button className="icon-btn s" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`${i + 1}번 곡 위로`}>
@@ -186,7 +186,7 @@ function SetlistEditor({ initial, projects, onDone }: { initial: Setlist; projec
             <option value="">곡 고르기…</option>
             {all.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.analysis.project.title}
+                {p.song.project.title}
               </option>
             ))}
           </select>

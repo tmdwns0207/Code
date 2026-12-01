@@ -11,7 +11,6 @@ export default defineConfig(({ mode }) => {
     return {
       base: './',
       define: { __SINGLE_FILE__: 'true' },
-      worker: { format: 'es' as const },
       plugins: [react(), viteSingleFile()],
       resolve: { alias: { 'virtual:pwa-register': fileURLToPath(new URL('./src/stubs/pwa-register.ts', import.meta.url)) } },
       build: { outDir: 'dist-single', emptyOutDir: true },
@@ -21,8 +20,6 @@ export default defineConfig(({ mode }) => {
     // 상대 경로: Electron에서도 같은 빌드를 쓰도록
     base: './',
     define: { __SINGLE_FILE__: 'false' },
-    // 검출 워커는 모듈 워커 (MediaPipe 모듈판 로더를 import로 불러옴)
-    worker: { format: 'es' as const },
     plugins: [
       react(),
       VitePWA({
@@ -32,7 +29,7 @@ export default defineConfig(({ mode }) => {
         manifest: {
           name: 'MirrorStep',
           short_name: 'MirrorStep',
-          description: '무대 영상을 멤버별로 나눠 거울모드·속도 조절·멤버 확대로 연습',
+          description: '유튜브·영상 파일로 거울모드·속도·구간 반복·세트리스트 연습',
           lang: 'ko',
           theme_color: '#0d0e11',
           background_color: '#0d0e11',
@@ -48,15 +45,6 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png}'],
-          globIgnores: ['mediapipe/**'],
-          // 사람 검출 모델·WASM(약 27MB)은 처음 쓸 때 받아 두고 이후 오프라인에서도 쓴다
-          runtimeCaching: [
-            {
-              urlPattern: ({ url }) => url.pathname.includes('/mediapipe/'),
-              handler: 'CacheFirst',
-              options: { cacheName: 'mediapipe', expiration: { maxEntries: 10 } },
-            },
-          ],
         },
       }),
     ],

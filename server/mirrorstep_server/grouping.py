@@ -405,9 +405,17 @@ def visible_time(s: list[list[float]], step: float) -> float:
     return v
 
 
+def estimate_seen(seen: list[tuple[float, int]], audience) -> int:
+    """무대 위 사람 수 추정 (앱의 estimateSeen 과 같음): 점수 0.3 이상 검출 수의 상위 15% 지점에서 그 순간 관객 수를 뺀다"""
+    if not seen:
+        return 0
+    adj = sorted(n - sum(1 for p in audience if p.start <= t <= p.end) for t, n in seen)
+    return max(0, adj[int(len(adj) * 0.85)])
+
+
 def estimate_stage(pieces: list[Piece]) -> int:
-    """무대 위 사람 수 추정: 또렷한 조각이 동시에 몇 개 있었는지의 상위 10% 지점 (앱의 estimateStage 와 같음)"""
-    solid = [p for p in pieces if not p.contact and p.length >= 5]
+    """무대 위 사람 수 추정: 조각이 동시에 몇 개 있었는지의 상위 10% 지점 (앱의 estimateStage 와 같음, 붙어 있던 조각도 셈)"""
+    solid = [p for p in pieces if p.length >= 5]
     if not solid:
         return 0
     t0 = min(p.start for p in solid)

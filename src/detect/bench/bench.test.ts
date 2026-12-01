@@ -79,3 +79,16 @@ describe('추적 정확도 (시뮬레이션)', () => {
     expect(ln).toBeLessThan(lp);
   }, 120_000);
 });
+
+// 멤버 수를 알려주지 않았을 때 무대 위 인원을 맞게 세는지 (관객·어두운 조명·붙어 있는 동선 포함)
+describe('자동 인원 추정', () => {
+  it('모든 시뮬레이션에서 5명', () => {
+    for (const sc of SCENARIOS) {
+      const frames = simulate(sc);
+      const tr = new Tracker({ frameH: 1080 });
+      for (const f of frames) tr.update(f.t, dropAudience(f.dets, 1920, 1080), { cut: f.cut });
+      tr.result(0.2);
+      expect(tr.estimated, sc.name).toBe(5);
+    }
+  }, 120_000);
+});

@@ -169,6 +169,8 @@ export class Tracker {
   private pieces: PieceBuilder[] = [];
   /** 프레임별 확실한 검출 수 (멤버 수 추정용) */
   private counts: number[] = [];
+  /** 프레임별 [시각, 점수 0.3 이상 검출 수] — 어둡거나 멤버가 늘 붙어 있어도 인원을 적게 세지 않게 */
+  private seenCounts: [number, number][] = [];
   private nextId = 1;
   private seg = 0;
   private opts: TrackerOptions;
@@ -218,6 +220,7 @@ export class Tracker {
     const hs = this.highThreshold();
     const high = detsIn.filter((d) => d.score >= hs);
     this.counts.push(high.length);
+    this.seenCounts.push([t, detsIn.filter((d) => d.score >= 0.3).length]);
     const low = detsIn.filter((d) => d.score >= o.lowScore && d.score < hs);
     // 겹친 검출: 색이 섞이므로 트랙 색 갱신에서 뺀다
     const overlapped = (d: Detection) => detsIn.some((e) => e !== d && iou(d, e) > 0.15);
@@ -347,7 +350,7 @@ export class Tracker {
     // 영상 전체로 보아 관객인 조각(거의 안 움직이고 무대 바닥 밖·더 크게 보임)은 멤버 묶기에서 뺀다
     const split = splitAudience(all0.map(toPiece), this.opts.frameH ?? 0);
     const pieces = split.stage;
-    const n = this.opts.expectedMembers && this.opts.expectedMembers > 0 ? this.opts.expectedMembers : estimateStage(pieces) || estimateMembers(this.counts);
+    const n = this.opts.expectedMembers && this.opts.expectedMembers > 0 ? this.opts.expectedMembers : Math.max(estimateStage(pieces), estimateSeen(this.seenCounts, split.audience)) || estimateMembers(this.counts);
     this.estimated = n;
     const groups = groupByMembers(pieces, n, { repair: this.opts.repair });
     const all = groups
@@ -441,9 +444,21 @@ function close(a: { x: number; y: number; w: number; h: number }, b: { x: number
   return Math.abs(a.x + a.w / 2 - (b.x + b.w / 2)) < 0.75 * Math.max(a.w, b.w) && Math.abs(a.y + a.h - (b.y + b.h)) < 0.45 * Math.max(a.h, b.h);
 }
 
+/**
+ * 무대 위 사람 수 추정 (프레임별 검출 수로): 점수 0.3 이상 검출 수의 상위 15% 지점에서, 그 순간 관객으로 본 사람 수를 뺀다.
+ * 조각 단위 추정은 멤버들이 늘 붙어 있거나 화면 전환이 잦으면 조각이 잘게 끊겨 인원을 적게 센다.
+ */
+function estimateSeen(seen: [number, number][], audience: Piece[]): number {
+  if (!seen.length) return 0;
+  const adj = seen.map(([t, n]) => n - audience.filter((p) => p.start <= t && p.end >= t).length);
+  const s = adj.sort((a, b) => a - b);
+  return Math.max(0, s[Math.floor(s.length * 0.85)]);
+}
+
 /** 무대 위 사람 수 추정: 또렷한 조각이 동시에 몇 개 있었는지의 상위 10% 지점 (관객 조각을 뺀 뒤) */
 function estimateStage(pieces: Piece[]): number {
-  const solid = pieces.filter((p) => !p.contact && p.len >= 5);
+  // 붙어 있던 동안의 조각도 센다 (멤버들이 늘 가까이 붙어 춤추는 영상에서 인원을 적게 세지 않게)
+  const solid = pieces.filter((p) => p.len >= 5);
   if (!solid.length) return 0;
   const t0 = Math.min(...solid.map((p) => p.start));
   const t1 = Math.max(...solid.map((p) => p.end));

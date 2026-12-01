@@ -24,7 +24,7 @@ import numpy as np
 
 from .appearance import FEAT_LEN, box_feature, rect_feature
 from .audience import audience_mask, split_audience
-from .grouping import Piece, estimate_members, estimate_stage, group_by_members, to_tracks, visible_time
+from .grouping import Piece, estimate_members, estimate_seen, estimate_stage, group_by_members, to_tracks, visible_time
 
 log = logging.getLogger("mirrorstep")
 
@@ -169,6 +169,8 @@ def track_people(video_path: Path, opts: Options, progress: ProgressFn, cancelle
     builders: dict[tuple[int, int], Builder] = {}
     finished: list[Piece] = []
     counts: list[int] = []
+    # 프레임별 (시각, 점수 0.3 이상 사람 수) — 어둡거나 멤버가 늘 붙어 있어도 인원을 적게 세지 않게
+    seen: list[tuple[float, int]] = []
     next_t = 0.0
     idx = -1
     last_box: dict[tuple[int, int], list[float]] = {}
@@ -214,6 +216,7 @@ def track_people(video_path: Path, opts: Options, progress: ProgressFn, cancelle
         boxes = res.boxes
         dets: list[tuple[tuple[int, int], list[float], float, np.ndarray | None]] = []
         n_high = 0
+        n_seen = 0
         if boxes is not None and boxes.id is not None:
             xyxy = boxes.xyxy.cpu().numpy()
             ids = boxes.id.int().cpu().numpy()
@@ -235,6 +238,8 @@ def track_people(video_path: Path, opts: Options, progress: ProgressFn, cancelle
                     continue
                 if conf[i] >= 0.45:
                     n_high += 1
+                if conf[i] >= 0.3:
+                    n_seen += 1
                 feat = None
                 overlapped = any(_iou(box, [float(v) for v in (xyxy[j][0], xyxy[j][1], xyxy[j][2] - xyxy[j][0], xyxy[j][3] - xyxy[j][1])]) > 0.15 for j in range(len(ids)) if j != i)
                 if not overlapped and conf[i] >= 0.45:
@@ -242,6 +247,7 @@ def track_people(video_path: Path, opts: Options, progress: ProgressFn, cancelle
                     feat = rect_feature(small, *(v / scale for v in r)) if r else box_feature(small, *(v / scale for v in box))
                 dets.append(((seg, int(ids[i])), box, float(conf[i]), feat))
         counts.append(n_high)
+        seen.append((t, n_seen))
 
         # 맞닿음 판단 → 상태가 바뀌면 조각을 끊는다
         live_keys = [d[0] for d in dets]
@@ -287,7 +293,7 @@ def track_people(video_path: Path, opts: Options, progress: ProgressFn, cancelle
     progress("linking", 1.0)
     # 영상 전체로 보아 관객인 조각(거의 안 움직이고 무대 바닥 밖·더 크게 보임)은 멤버 묶기에서 뺀다
     stage_pieces, audience = split_audience(finished, H)
-    n = opts.expected_members if opts.expected_members and opts.expected_members > 0 else (estimate_stage(stage_pieces) or estimate_members(counts))
+    n = opts.expected_members if opts.expected_members and opts.expected_members > 0 else (max(estimate_stage(stage_pieces), estimate_seen(seen, audience)) or estimate_members(counts))
     groups = group_by_members(stage_pieces, n)
     tracks = to_tracks(groups, STEP)
     # 관객으로 뺀 조각도 뒤 번호로 남겨 두고(되돌릴 수 있게) excluded 에 적는다

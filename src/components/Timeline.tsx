@@ -13,6 +13,7 @@ export function Timeline({
   focusId,
   onSeek,
   mark,
+  ticks,
 }: {
   parts: Part[];
   duration: number;
@@ -24,6 +25,8 @@ export function Timeline({
   onSeek: (t: number) => void;
   /** 구간 시작만 정했을 때 표시 */
   mark?: number | null;
+  /** 확대 지점 시간 (편집 중 표시) */
+  ticks?: number[];
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const down = useRef(false);
@@ -82,6 +85,7 @@ export function Timeline({
       </div>
       {shown && <div className="tl-loop" style={{ left: pct(shown.a), width: pct(shown.b - shown.a) }} />}
       {mark !== undefined && mark !== null && <div className="tl-mark" style={{ left: pct(mark) }} />}
+      {ticks?.map((t, i) => <div key={i} className="tl-tick" style={{ left: pct(t) }} />)}
       <div className="tl-head" style={{ left: pct(head) }} />
     </div>
   );

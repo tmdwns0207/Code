@@ -52,6 +52,12 @@ export const IconRoute = ({ size }: P) => (
     <path d="M9.2 14.8l5.6-5.6" />
   </svg>
 );
+export const IconZoom = ({ size }: P) => (
+  <svg {...base(size)}>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="M16 16l4.5 4.5M11 8v6M8 11h6" />
+  </svg>
+);
 export const IconPlay = ({ size }: P) => (
   <svg {...base(size)} fill="currentColor" stroke="none">
     <path d="M7 4.5v15a1 1 0 001.5.86l12.5-7.5a1 1 0 000-1.72L8.5 3.64A1 1 0 007 4.5z" />

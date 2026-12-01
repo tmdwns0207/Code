@@ -811,7 +811,8 @@ select.input {
 }
 .tools {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 8px;
   margin-top: 22px;
 }
@@ -1925,4 +1926,34 @@ input[type='range'] {
 .dev-export p {
   flex: 1;
   margin: 0;
+}
+
+/* 직접 확대 */
+.yt-zoom {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.zoom-edit-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 5;
+  cursor: crosshair;
+  touch-action: none;
+}
+.zoom-panel {
+  border-color: #ff6fae;
+}
+.tl-tick {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  margin-left: -1px;
+  background: #ff6fae;
+  pointer-events: none;
+  opacity: 0.85;
 }

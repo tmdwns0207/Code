@@ -116,6 +116,10 @@ export interface ProjectRecord {
   remote?: { url: string; id: string; version: number };
   /** 반영한 서버 자동 분석 결과 번호 */
   appliedResultId?: string;
+  /** (확장) 직접 확대: 이 기기 사용자가 정한 확대 지점 [시간, x, y, w, h] (영상 픽셀) */
+  zoom?: [number, number, number, number, number][];
+  /** 직접 확대 켜짐 (지점이 있을 때. 없으면 켬으로 본다) */
+  zoomOn?: boolean;
   /** 팀에 올리기로 했지만 아직 못 올림 */
   shareToTeam?: boolean;
 }

@@ -15,6 +15,10 @@ const payload: SharedPayload = {
       parts: [{ start: 0, end: 20.5, trackIds: [100], type: 'solo', source: 'manual', label: '인트로' }],
       loops: [{ name: '후렴', start: 51.25, end: 66.5 }],
       beats: { bpm: 120, countOneAt: 1.5, times: [1.5, 2, 2.5] },
+      zoom: [
+        [3.5, 100.4, 50, 200, 400],
+        [9, 700, 60, 210, 420],
+      ],
     },
     { title: '파일 곡', duration: 180, width: 1920, height: 1080, members: [], parts: [], loops: [] },
   ],
@@ -28,6 +32,11 @@ describe('공유 코드', () => {
     expect(back.setTitle).toBe('12월 공연');
     expect(back.gap).toBe(5);
     expect(back.songs).toHaveLength(2);
+    expect(back.songs[0].zoom).toEqual([
+      [3.5, 100, 50, 200, 400],
+      [9, 700, 60, 210, 420],
+    ]);
+    expect(back.songs[1].zoom).toBeUndefined();
     expect(back.songs[0].youtubeId).toBe('dQw4w9WgXcQ');
     expect(back.songs[0].loops[0]).toEqual({ name: '후렴', start: 51.25, end: 66.5 });
     expect(back.songs[0].parts[0].label).toBe('인트로');

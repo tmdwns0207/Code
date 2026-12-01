@@ -13,6 +13,8 @@ export interface SharedSong {
   parts: Part[];
   loops: Loop[];
   beats?: Beats;
+  /** 보낸 사람이 정한 직접 확대 지점 [시간, x, y, w, h] */
+  zoom?: [number, number, number, number, number][];
 }
 
 export interface SharedPayload {
@@ -61,6 +63,7 @@ function compact(p: SharedPayload): unknown {
       p: x.parts.map((q) => [r2(q.start), r2(q.end), q.trackIds, q.type, q.label ?? '']),
       l: x.loops.map((q) => [q.name, r2(q.start), r2(q.end)]),
       b: x.beats ? [x.beats.bpm, r2(x.beats.countOneAt)] : undefined,
+      z: x.zoom?.length ? x.zoom.map((k) => [r2(k[0]), Math.round(k[1]), Math.round(k[2]), Math.round(k[3]), Math.round(k[4])]) : undefined,
     })),
   };
 }
@@ -98,6 +101,12 @@ function expand(raw: unknown): SharedPayload {
       loops: (Array.isArray(x.l) ? x.l : []).map((q: unknown[]) => ({ name: str(q[0], '구간').slice(0, 40), start: num(q[1]), end: num(q[2]) })),
       // 박자 시간 목록은 BPM과 1박 위치로 받는 쪽에서 다시 만든다
       beats: bpm > 0 ? { bpm, countOneAt: one, times: [] } : undefined,
+      zoom: Array.isArray(x.z)
+        ? (x.z as unknown[])
+            .slice(0, 5000)
+            .filter((k): k is number[] => Array.isArray(k) && k.length === 5 && k.every((v) => typeof v === 'number' && Number.isFinite(v)) && k[3] > 0 && k[4] > 0)
+            .map((k) => [k[0], k[1], k[2], k[3], k[4]] as [number, number, number, number, number])
+        : undefined,
     };
   });
   if (songs.length === 0) throw new ShareCodeError('공유 코드에 곡이 없어요.');

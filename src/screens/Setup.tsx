@@ -257,7 +257,7 @@ export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecor
         <>
           <h1>멤버와 파트를 정해주세요</h1>
           <p className="muted lead">
-            영상에서 사람을 자동으로 찾거나, 멤버를 직접 추가하세요. 직접 추가한 멤버는 화면 박스·확대 없이 파트 지정과 "내 파트만 재생"에 쓰여요.
+            멤버를 직접 추가하고 파트를 정하세요. 멤버는 파트 지정과 "내 파트만 재생"에 쓰여요. 내 자리를 크게 보려면 연습 화면의 "확대 위치 편집"을 쓰세요.
           </p>
         </>
       )}

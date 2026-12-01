@@ -4,7 +4,7 @@ import { QUALITY_LABEL, type Quality } from '../detect/quality';
 import type { ProjectRecord } from '../core/types';
 import { JobBanner } from './JobBanner';
 
-/** 멤버 다시 찾기 (분석 위치·멤버 수·정확도를 직접 고를 때). 처음 분석은 영상을 열면 자동으로 시작된다. */
+/** 자동 사람 찾기 (실험 기능). 같은 의상·잦은 화면 전환·컬러 조명에서는 자주 틀려서 기본으로는 하지 않는다. */
 export function AutoDetect({ record }: { record: ProjectRecord }) {
   const a = record.analysis;
   const job = useAnalysisJob(record.id);
@@ -29,8 +29,11 @@ export function AutoDetect({ record }: { record: ProjectRecord }) {
     <div className="card detect-card">
       {job ? <JobBanner projectId={record.id} inline /> : null}
       {!running && (
-        <details className="redetect" open={!hasDetected && !job}>
-          <summary className="strong">{hasDetected ? '멤버 다시 찾기' : '멤버 찾기 설정'}</summary>
+        <details className="redetect">
+          <summary className="strong">{hasDetected ? '자동 사람 찾기 다시 하기 (실험 기능)' : '자동 사람 찾기 (실험 기능)'}</summary>
+          <p className="warn small">
+            같은 의상, 잦은 화면 전환, 컬러·역광 조명 영상에서는 사람이 자주 바뀌어 잡혀요. 내 자리를 크게 보는 건 연습 화면의 "확대 위치 편집"이 더 정확해요.
+          </p>
           <p className="muted small">
             {where === 'device'
               ? '이 기기 안에서 분석해요. 영상은 밖으로 나가지 않아요.'
@@ -69,7 +72,7 @@ export function AutoDetect({ record }: { record: ProjectRecord }) {
           {confirm && <p className="warn small">다시 찾으면 이름·ID 교환·합치기 보정이 초기화돼요. 직접 추가한 멤버와 파트 구간은 남아요.</p>}
           <div className="row gap">
             <button className={`btn grow ${confirm ? 'danger' : 'primary'}`} onClick={run}>
-              {confirm ? '초기화하고 다시 찾기' : hasDetected ? '다시 찾기' : '멤버 찾기 시작'}
+              {confirm ? '초기화하고 다시 찾기' : hasDetected ? '다시 찾기' : '자동 사람 찾기 시작'}
             </button>
             {confirm && (
               <button className="btn ghost" onClick={() => setConfirm(false)}>

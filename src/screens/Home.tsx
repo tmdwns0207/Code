@@ -122,8 +122,9 @@ export function Home() {
         shareToTeam: !!tc && share,
       };
       await putProject(rec);
-      // 멤버 찾기는 뒤에서 자동으로: 팀 서버가 있으면 서버, 없으면 이 기기
-      void startAnalysis(id);
+      // 자동 사람 찾기는 기본으로 하지 않는다 (실험 기능: 멤버·파트 화면에서 직접 시작).
+      // 팀에 공유하기로 한 영상만 팀 서버에 올린다 (서버가 올리면서 분석도 함께 한다)
+      if (rec.shareToTeam) void startAnalysis(id, { where: 'server' });
       go(routes.play(id));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -182,7 +183,7 @@ export function Home() {
           </label>
         )}
         <p className="muted small">
-          열면 바로 연습할 수 있고, 멤버 찾기는 {tc ? '팀 서버에서' : '이 기기에서'} 뒤에서 자동으로 진행돼요. 본인이 가진 영상만 올려주세요.
+          열면 바로 연습할 수 있어요. 내 자리를 크게 보려면 연습 화면의 "확대 위치 편집"으로 볼 곳을 정하세요. 본인이 가진 영상만 올려주세요.
         </p>
         <form
           className="yt-link"
@@ -204,7 +205,7 @@ export function Home() {
             열기
           </button>
         </form>
-        <p className="muted small">유튜브 링크는 거울·속도·반복·파트로 연습할 수 있어요. 화면 속 멤버 찾기·확대·동선은 영상 파일로 열어야 해요.</p>
+        <p className="muted small">유튜브 링크도 거울·속도·반복·파트·직접 확대로 연습할 수 있어요. 자동 사람 찾기·동선은 영상 파일로 열어야 해요.</p>
         {error && <p className="error">{error}</p>}
       </section>
 

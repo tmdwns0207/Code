@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { go, playSetSong, routes, takeSetAuto, type SetContext } from '../App';
 import { ShareCodeDialog } from '../components/ShareCodeDialog';
 import { LoopPanel, type Draft } from '../components/LoopPanel';
+import { ZoomPanel } from '../components/ZoomPanel';
+import { applyRecording, boxAround, fitCam, putKey, removeNear, zoomAt, type ZoomKey } from '../player/zoomPath';
 import { followBox } from '../player/follow';
 import { makeShareCode } from '../library';
-import { IconBack, IconExitFullscreen, IconFullscreen, IconMirror, IconMusic, IconPause, IconPlay, IconRepeat, IconRoute, IconShare } from '../components/Icons';
+import { IconBack, IconExitFullscreen, IconFullscreen, IconMirror, IconMusic, IconPause, IconPlay, IconRepeat, IconRoute, IconShare, IconZoom } from '../components/Icons';
 import { JobBanner } from '../components/JobBanner';
 import { Timeline } from '../components/Timeline';
 import { useKeepAwake } from '../player/keepAwake';
@@ -24,7 +26,7 @@ import { DemoClock, VideoClock } from '../player/clock';
 import { YouTubeClock } from '../player/youtubeClock';
 import { YT_DEFAULT_TITLE, youTubeErrorText, youTubeWatchUrl } from '../core/youtube';
 import { PlayerEngine, RATES } from '../player/engine';
-import { Camera, cropView, drawBoxes, drawFrame, drawMinimap, fitCanvas, fitContain, type MiniPoint, type Overlay } from '../player/render';
+import { Camera, cropView, drawBoxes, drawFrame, drawMinimap, fitCanvas, fitContain, toScreen, type MiniPoint, type Overlay, type View } from '../player/render';
 
 type Update = (fn: (r: ProjectRecord) => ProjectRecord) => void;
 
@@ -181,8 +183,24 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
   /** 따라가기가 다른 사람에게 가 있을 때 바로잡는 중인 멤버 (화면에서 올바른 사람을 눌러 고른다) */
   const [pickFor, setPickFor] = useState<number | null>(null);
   const memberIds = useMemo(() => members.map((m) => m.trackId), [members]);
-  const live = useRef({ s, members, memberIds, resolver, mapper, followId, wide, a, pickFor });
-  live.current = { s, members, memberIds, resolver, mapper, followId, wide, a, pickFor };
+
+  // ───── 직접 확대 ─────
+  const zoomKeys = useMemo(() => (record.zoom ?? []) as ZoomKey[], [record.zoom]);
+  const [zoomEdit, setZoomEdit] = useState(false);
+  const zoomActive = zoomKeys.length > 0 && (record.zoomOn ?? true) && !zoomEdit;
+  const [zoomSize, setZoomSize] = useState(() => {
+    const k = zoomKeys[zoomKeys.length - 1];
+    return k ? Math.max(0.2, Math.min(1, Math.round((k[4] / H) * 20) / 20)) : 0.5;
+  });
+  const [recording, setRecording] = useState(false);
+  const recBuf = useRef<ZoomKey[]>([]);
+  const dragRef = useRef<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const editRef = useRef<HTMLCanvasElement>(null);
+  const ytZoomRef = useRef<HTMLDivElement>(null);
+  const setZoomKeys = (fn: (k: ZoomKey[]) => ZoomKey[]) => update((r) => ({ ...r, zoom: fn((r.zoom ?? []) as ZoomKey[]) }));
+
+  const live = useRef({ s, members, memberIds, resolver, mapper, followId, wide, a, pickFor, zoomKeys, zoomActive, zoomEdit, zoomSize });
+  live.current = { s, members, memberIds, resolver, mapper, followId, wide, a, pickFor, zoomKeys, zoomActive, zoomEdit, zoomSize };
 
   useEffect(() => {
     stageCam.current.reset();
@@ -224,10 +242,12 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
       // 메인 무대
       const sc = stageRef.current && fitCanvas(stageRef.current);
       if (sc) {
-        // 사람 바꾸기 중에는 전체 무대를 보여 준다
-        const cropId = L.wide || L.pickFor !== null ? null : L.s.selected;
+        // 사람 바꾸기·확대 편집 중에는 전체 무대를 보여 준다
+        const cropId = L.wide || L.pickFor !== null || L.zoomEdit ? null : L.s.selected;
         let view = fitContain(sc.cw, sc.ch, W, H, L.s.mirror);
-        if (cropId !== null) {
+        const zb = L.zoomActive && L.pickFor === null ? zoomAt(L.zoomKeys, t) : null;
+        if (zb) view = cropView(sc.cw, sc.ch, fitCam(zb, sc.cw, sc.ch, W, H), L.s.mirror);
+        else if (cropId !== null) {
           // 다른 사람과 붙어 있으면 둘 다 담기게 넓혀서 (헷갈리는 순간 엉뚱한 사람만 비추지 않게)
           const b = followBox(L.resolver, L.memberIds, cropId, t);
           const cam = stageCam.current.update(b ? stageCam.current.target(b, sc.cw, sc.ch, W, H) : null, dt);
@@ -235,6 +255,76 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
         }
         drawFrame(sc.ctx, view, src, W, H);
         drawBoxes(sc.ctx, view, overlaysAt(t, L.s.selected), { labels: true });
+      }
+
+      // 유튜브 확대: 플레이어를 통째로 키워 옮긴다 (영상 화면을 직접 그릴 수 없어서)
+      const yz = ytZoomRef.current;
+      if (yz) {
+        const zb = L.zoomActive && L.pickFor === null ? zoomAt(L.zoomKeys, t) : null;
+        let tf = '';
+        if (zb) {
+          const cw = yz.clientWidth;
+          const ch = yz.clientHeight;
+          const vf = fitContain(cw, ch, W, H, false);
+          const vz = cropView(cw, ch, fitCam(zb, cw, ch, W, H), false);
+          const k = vz.s / vf.s;
+          // 거울이면 안쪽 플레이어가 좌우로 뒤집혀 있으므로 뒤집힌 화면 기준으로 옮긴다
+          const tx = L.s.mirror ? cw - vz.ox - k * (cw - vf.ox) : vz.ox - k * vf.ox;
+          const ty = vz.oy - k * vf.oy;
+          tf = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${k.toFixed(4)})`;
+        }
+        if (yz.style.transform !== tf) yz.style.transform = tf;
+      }
+
+      // 확대 편집: 지금 확대 위치·긋는 박스·기록 경로
+      const ec = editRef.current && fitCanvas(editRef.current);
+      if (ec) {
+        const v = fitContain(ec.cw, ec.ch, W, H, L.s.mirror);
+        ec.ctx.clearRect(0, 0, ec.cw, ec.ch);
+        const rect = (b: { x: number; y: number; w: number; h: number }, v: View) => {
+          const [x1, y1] = toScreen(v, b.x, b.y);
+          const [x2, y2] = toScreen(v, b.x + b.w, b.y + b.h);
+          return [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)] as const;
+        };
+        const cur = zoomAt(L.zoomKeys, t);
+        const g = ec.ctx;
+        if (cur) {
+          // 실제로 보일 영역 (화면 비율에 맞춰 넓힌 것)
+          const cam = fitCam(cur, ec.cw, ec.ch, W, H);
+          const vw = (cam.vh * ec.cw) / ec.ch;
+          const [x, y, w, h] = rect({ x: cam.cx - vw / 2, y: cam.cy - cam.vh / 2, w: vw, h: cam.vh }, v);
+          g.fillStyle = 'rgba(0,0,0,0.45)';
+          g.fillRect(0, 0, ec.cw, ec.ch);
+          g.clearRect(x, y, w, h);
+          g.strokeStyle = '#C6F432';
+          g.lineWidth = 2;
+          g.setLineDash([6, 5]);
+          g.strokeRect(x, y, w, h);
+          g.setLineDash([]);
+          const near = L.zoomKeys.some((k) => Math.abs(k[0] - t) <= 0.15);
+          const [bx, by, bw, bh] = rect(cur, v);
+          g.strokeStyle = near ? '#C6F432' : 'rgba(198,244,50,0.6)';
+          g.lineWidth = near ? 3 : 1.5;
+          g.strokeRect(bx, by, bw, bh);
+        }
+        const rb = recBuf.current;
+        if (rb.length > 1) {
+          g.strokeStyle = '#FF6FAE';
+          g.lineWidth = 3;
+          g.beginPath();
+          rb.forEach((k, i) => {
+            const [px, py] = toScreen(v, k[1] + k[3] / 2, k[2] + k[4] / 2);
+            if (i) g.lineTo(px, py);
+            else g.moveTo(px, py);
+          });
+          g.stroke();
+        }
+        const d = dragRef.current;
+        if (d) {
+          g.strokeStyle = '#ffffff';
+          g.lineWidth = 2;
+          g.strokeRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+        }
       }
 
       // 클로즈업 (가로)
@@ -360,6 +450,115 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
     if (!engine.clock.paused) void engine.togglePlay();
     setPickFor(id);
   };
+  // ───── 직접 확대 편집: 멈춤 = 박스 긋기/누르기, 재생 중 = 누른 채 따라가며 기록 ─────
+  const toVideo = (el: HTMLElement, cx: number, cy: number) => {
+    const r = el.getBoundingClientRect();
+    const px = cx - r.left;
+    const py = cy - r.top;
+    const v = fitContain(r.width, r.height, W, H, s.mirror);
+    const sx = s.mirror ? r.width - px : px;
+    return { px, py, x: (sx - v.ox) / v.s, y: (py - v.oy) / v.s, scale: v.s };
+  };
+  const recBox = (x: number, y: number): ZoomKey => {
+    const b = boxAround(x, y, zoomSize * H, W, H);
+    return [engine.clock.currentTime(), b.x, b.y, b.w, b.h];
+  };
+  const editHandlers = {
+    onPointerDown: (e: React.PointerEvent<HTMLCanvasElement>) => {
+      e.stopPropagation();
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const p = toVideo(e.currentTarget, e.clientX, e.clientY);
+      if (!engine.clock.paused) {
+        recBuf.current = [recBox(p.x, p.y)];
+        setRecording(true);
+      } else dragRef.current = { x0: p.px, y0: p.py, x1: p.px, y1: p.py };
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const p = toVideo(e.currentTarget, e.clientX, e.clientY);
+      if (recBuf.current.length) {
+        const k = recBox(p.x, p.y);
+        const last = recBuf.current[recBuf.current.length - 1];
+        if (k[0] - last[0] >= 0.05) recBuf.current.push(k);
+        else if (k[0] < last[0] - 0.5) recBuf.current = [k]; // 반복 등으로 뒤로 돌아가면 새로
+      } else if (dragRef.current) {
+        dragRef.current.x1 = p.px;
+        dragRef.current.y1 = p.py;
+      }
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
+      e.stopPropagation();
+      if (recBuf.current.length) {
+        const rec = recBuf.current;
+        recBuf.current = [];
+        setRecording(false);
+        if (rec.length >= 2) {
+          setZoomKeys((k) => applyRecording(k, rec));
+          showToast(`${fmtTime(rec[0][0])}–${fmtTime(rec[rec.length - 1][0])} 확대 경로를 기록했어요`);
+        }
+        return;
+      }
+      const d = dragRef.current;
+      dragRef.current = null;
+      if (!d) return;
+      const el = e.currentTarget;
+      const r = el.getBoundingClientRect();
+      const a0 = toVideo(el, r.left + d.x0, r.top + d.y0);
+      const a1 = toVideo(el, r.left + d.x1, r.top + d.y1);
+      const t = engine.clock.currentTime();
+      if (Math.abs(d.x1 - d.x0) >= 24 && Math.abs(d.y1 - d.y0) >= 24) {
+        const x = Math.max(0, Math.min(a0.x, a1.x));
+        const y = Math.max(0, Math.min(a0.y, a1.y));
+        const w = Math.min(W, Math.max(a0.x, a1.x)) - x;
+        const h = Math.min(H, Math.max(a0.y, a1.y)) - y;
+        if (w < 10 || h < 10) return;
+        setZoomKeys((k) => putKey(k, [t, x, y, w, h]));
+        setZoomSize(Math.max(0.2, Math.min(1, Math.round((h / H) * 20) / 20)));
+      } else {
+        // 한 번 누르기: 지금 확대 크기 그대로 그 자리로
+        const cur = zoomAt(zoomKeys, t);
+        const b = cur ? { ...cur, x: a1.x - cur.w / 2, y: a1.y - cur.h / 2 } : boxAround(a1.x, a1.y, zoomSize * H, W, H);
+        setZoomKeys((k) => putKey(k, [t, b.x, b.y, b.w, b.h]));
+      }
+    },
+    onPointerCancel: () => {
+      recBuf.current = [];
+      dragRef.current = null;
+      setRecording(false);
+    },
+  };
+  const openZoomEdit = () => {
+    setPickFor(null);
+    setZoomEdit(true);
+  };
+  const toggleZoom = () => {
+    if (!zoomKeys.length) {
+      openZoomEdit();
+      showToast('먼저 볼 곳을 정해주세요. 멈추고 화면에 박스를 그으면 돼요');
+      return;
+    }
+    update((r) => ({ ...r, zoomOn: !(r.zoomOn ?? true) }));
+  };
+  const keyZoom = useRef<(() => void) | null>(null);
+  keyZoom.current = toggleZoom;
+  const editLayer = zoomEdit && <canvas ref={editRef} className="zoom-edit-layer" {...editHandlers} onClick={(e) => e.stopPropagation()} />;
+  const zoomPanelEl = zoomEdit && (
+    <ZoomPanel
+      count={zoomKeys.length}
+      size={zoomSize}
+      onSize={setZoomSize}
+      playing={playing}
+      recording={recording}
+      nearKey={zoomKeys.some((k) => Math.abs(k[0] - time) <= 0.5)}
+      onDeleteHere={() => setZoomKeys((k) => removeNear(k, engine.clock.currentTime()))}
+      onClear={() => update((r) => ({ ...r, zoom: [] }))}
+      onDone={() => {
+        setZoomEdit(false);
+        if (zoomKeys.length) update((r) => ({ ...r, zoomOn: true }));
+      }}
+    />
+  );
+
   const pickBar = pickFor !== null && (
     <div className="pick-bar" role="status">
       <span>올바른 {memberName(byId.get(pickFor), pickFor)}을(를) 화면에서 눌러주세요</span>
@@ -431,6 +630,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
       else if (e.key === 'm' || e.key === 'M') engine.toggleMirror();
       else if (e.key === '?') setHelp((h) => !h);
       else if (e.key === 'l' || e.key === 'L') keyLoop.current?.();
+      else if (e.key === 'z' || e.key === 'Z') keyZoom.current?.();
       else if (e.key === 'n' || e.key === 'N') keyNav.current?.(1);
       else if (e.key === 'p' || e.key === 'P') keyNav.current?.(-1);
       else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) void fsToggleRef.current();
@@ -500,7 +700,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
   }, [yt, update, showToast]);
   const stageView = yt ? (
     <>
-      <YouTubeStage clock={yt} mirror={s.mirror} passThrough={ytTap} />
+      <YouTubeStage clock={yt} mirror={s.mirror} passThrough={ytTap} zoomRef={ytZoomRef} />
       {ytErr && (
         <div className="yt-error" role="alert">
           <p>{ytErr}</p>
@@ -653,6 +853,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
       focusId={s.selected ?? record.myTrackId ?? null}
       onSeek={onBarTap}
       mark={loopOpen && draft.a !== null && draft.b === null ? draft.a : null}
+      ticks={zoomEdit ? zoomKeys.map((k) => k[0]) : undefined}
     />
   );
 
@@ -884,6 +1085,9 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
           <button className="btn small" onClick={toSetup}>
             멤버·파트
           </button>
+          <button className={`btn small${zoomEdit ? ' primary' : ''}`} onClick={() => (zoomEdit ? setZoomEdit(false) : openZoomEdit())}>
+            확대 위치 편집
+          </button>
           <span className="muted small">거울 앞 모드 · 화면이 꺼지지 않아요</span>
           <button className="btn small ghost" onClick={() => setHelp(true)} aria-label="단축키 보기">
             ?
@@ -902,9 +1106,12 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
         <div className="wide-body">
           <section className="panel stage-panel" {...stageGestures}>
             {stageView}
+            {editLayer}
             {countInEl}
             {rippleEl}
-            <div className="badge dark tl">전체 무대 · {s.rate}x</div>
+            <div className="badge dark tl">
+              {zoomEdit ? '확대 위치 편집' : zoomActive ? '직접 확대' : '전체 무대'} · {s.rate}x
+            </div>
             {pickBar}
             <button className="count-box wide-count" onClick={calibrateOne} title="누르면 지금 박을 1로 맞춰요">
               <div ref={countRef} className="count-big" />
@@ -950,8 +1157,8 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
                 ) : (
                 <div className="center-msg small muted">
                   {yt
-                    ? '유튜브 영상은 화면 속 사람을 찾을 수 없어 클로즈업·동선을 쓸 수 없어요. 가진 영상 파일로 열면 모두 쓸 수 있어요.'
-                    : '화면 속 사람 위치가 없어 클로즈업을 쓸 수 없어요. 멤버·파트 화면에서 "사람 찾기"를 해보세요.'}
+                    ? '유튜브 영상은 옆 화면 클로즈업을 쓸 수 없어요. 내 자리를 크게 보려면 위의 "확대 위치 편집"으로 볼 곳을 정하면 왼쪽 화면이 확대돼요.'
+                    : '자동 따라가기는 꺼져 있어요. 내 자리를 크게 보려면 위의 "확대 위치 편집"으로 볼 곳을 직접 정해주세요.'}
                 </div>
                 )
               )}
@@ -963,8 +1170,9 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
             </section>
           </aside>
         </div>
-        {(loopPanelEl || loopsEl) && (
+        {(loopPanelEl || loopsEl || zoomPanelEl) && (
           <div className="wide-loops">
+            {zoomPanelEl}
             {loopPanelEl}
             {loopsEl}
           </div>
@@ -1012,6 +1220,9 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
             <button className={`mini-toggle${loopOpen ? ' on' : ''}`} onClick={toggleLoopPanel} aria-pressed={loopOpen} title="구간 반복 (L)">
               <IconRepeat size={18} />
             </button>
+            <button className={`mini-toggle${zoomActive ? ' on' : ''}`} onClick={toggleZoom} aria-pressed={zoomActive} title="직접 확대 (Z)">
+              <IconZoom size={18} />
+            </button>
             <button className={`mini-toggle${s.myPartOnly ? ' on' : ''}`} onClick={() => engine.toggleMyPart()} aria-pressed={s.myPartOnly} title="내 파트만">
               <IconMusic size={18} />
             </button>
@@ -1028,6 +1239,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
                 <dt>[ ]</dt><dd>속도 낮추기·높이기</dd>
                 <dt>M</dt><dd>거울</dd>
                 <dt>L</dt><dd>구간 반복 패널 열기·끄기</dd>
+                <dt>Z</dt><dd>직접 확대 켜기·끄기</dd>
                 <dt>N · P</dt><dd>세트리스트 다음·이전 곡</dd>
                 <dt>F</dt><dd>전체화면 켜기·끄기 (Esc로도 나가요)</dd>
                 <dt>화면</dt><dd>한 번 누르기 재생·정지, 양옆 두 번 5초 이동</dd>
@@ -1066,12 +1278,14 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
 
       <section className="phone-stage" {...stageGestures}>
         {stageView}
+        {editLayer}
         {countInEl}
         {rippleEl}
         <div className="stage-badges">
           {s.mirror && <span className="badge lime">거울모드</span>}
+          {zoomActive && <span className="badge lime">확대</span>}
           <span className="badge dark">{s.rate}x</span>
-          {hasTracks && s.selected !== null && pickFor === null && (
+          {hasTracks && s.selected !== null && pickFor === null && !zoomActive && !zoomEdit && (
             <button className="badge dark swap-person" onClick={() => startPick(s.selected!)} title="따라가는 사람이 틀렸으면 눌러서 바로잡기">
               사람 바꾸기
             </button>
@@ -1165,6 +1379,7 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
           <span className="muted">구간 반복 버튼으로 구간 지정</span>
         </div>
 
+        {zoomPanelEl}
         {loopPanelEl}
         {loopsEl}
 
@@ -1190,10 +1405,16 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
             <IconMusic />
             내 파트만
           </button>
-          <button className={`tool${s.showMinimap ? ' on' : ''}`} onClick={() => engine.toggleMinimap()} aria-pressed={s.showMinimap} disabled={!hasTracks}>
-            <IconRoute />
-            동선
+          <button className={`tool${zoomActive ? ' on' : ''}`} onClick={toggleZoom} aria-pressed={zoomActive}>
+            <IconZoom />
+            확대
           </button>
+          {hasTracks && (
+            <button className={`tool${s.showMinimap ? ' on' : ''}`} onClick={() => engine.toggleMinimap()} aria-pressed={s.showMinimap}>
+              <IconRoute />
+              동선
+            </button>
+          )}
         </div>
 
         <div className="transport">
@@ -1214,6 +1435,9 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
           </button>
         </div>
         <div className="row gap wrap center-row">
+          <button className={`pill-toggle${zoomEdit ? ' on' : ''}`} onClick={() => (zoomEdit ? setZoomEdit(false) : openZoomEdit())}>
+            확대 위치 편집
+          </button>
           <button className="pill-toggle" onClick={openShareCode}>
             공유 코드
           </button>
@@ -1229,12 +1453,24 @@ function PlayerInner({ engine, record, update, setCtx }: { engine: PlayerEngine;
 }
 
 /** 유튜브 플레이어 자리. 거울은 화면을 뒤집어 보여주고, 투명 덮개로 무대 누르기 동작을 받는다 */
-function YouTubeStage({ clock, mirror, passThrough }: { clock: YouTubeClock; mirror: boolean; passThrough: boolean }) {
+function YouTubeStage({
+  clock,
+  mirror,
+  passThrough,
+  zoomRef,
+}: {
+  clock: YouTubeClock;
+  mirror: boolean;
+  passThrough: boolean;
+  zoomRef: React.RefObject<HTMLDivElement | null>;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => (ref.current ? clock.mount(ref.current) : undefined), [clock]);
   return (
     <div className="yt-wrap">
-      <div ref={ref} className={`yt-slot${mirror ? ' mirror' : ''}`} />
+      <div ref={zoomRef} className="yt-zoom">
+        <div ref={ref} className={`yt-slot${mirror ? ' mirror' : ''}`} />
+      </div>
       {!passThrough && <div className="yt-shield" aria-hidden="true" />}
     </div>
   );

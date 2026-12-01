@@ -66,6 +66,7 @@ function toShared(r: ProjectRecord): SharedSong {
     parts: a.parts,
     loops: a.loops,
     beats: a.beats,
+    zoom: r.zoom,
   };
 }
 
@@ -118,7 +119,8 @@ export async function importShareCode(text: string): Promise<ImportResult> {
   for (const s of payload.songs) {
     const same = s.youtubeId ? existing.find((p) => p.analysis.project.video.youtubeId === s.youtubeId) : undefined;
     if (same) {
-      await putProject({ ...same, analysis: mergeInto(same.analysis, s) });
+      // 직접 확대는 각자 것: 이미 정해 둔 게 없을 때만 받은 것을 쓴다
+      await putProject({ ...same, analysis: mergeInto(same.analysis, s), zoom: same.zoom?.length ? same.zoom : s.zoom });
       res.projectIds.push(same.id);
       res.updated++;
       continue;
@@ -136,6 +138,7 @@ export async function importShareCode(text: string): Promise<ImportResult> {
       analyzed: s.members.length > 0 || s.parts.length > 0,
       updatedAt: Date.now(),
       thumb: s.youtubeId ? youTubeThumb(s.youtubeId) : undefined,
+      zoom: s.zoom?.length ? s.zoom : undefined,
     });
     if (!s.youtubeId) res.needFile++;
     res.projectIds.push(id);

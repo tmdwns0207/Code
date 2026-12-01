@@ -64,7 +64,10 @@ export function Setlists({ projects, onChanged }: { projects: ProjectRecord[] | 
                 {songs.length}곡
               </button>
               <div className="grow">
-                <div className="project-title">{s.title}</div>
+                <div className="project-title">
+                  {s.title}
+                  {s.site && <span className="badge lime site-badge">모두의 세트</span>}
+                </div>
                 <div className="muted small">
                   {songs.length}곡{total > 0 ? ` · ${fmtTime(total)}` : ''} · 곡 사이 {s.gap}초
                 </div>
@@ -74,12 +77,15 @@ export function Setlists({ projects, onChanged }: { projects: ProjectRecord[] | 
                 <button className="btn small primary" disabled={!songs.length} onClick={() => playSetSong(s.id, 0)}>
                   처음부터
                 </button>
-                <button className="btn small ghost" onClick={() => setEditing(s)}>
-                  편집
-                </button>
+                {!s.site && (
+                  <button className="btn small ghost" onClick={() => setEditing(s)}>
+                    편집
+                  </button>
+                )}
                 <button className="btn small ghost" disabled={!songs.length} onClick={() => void share(s)}>
                   공유 코드
                 </button>
+                {!s.site && (
                 <button
                   className={`btn small ${del === s.id ? 'danger' : 'ghost'}`}
                   onBlur={() => setDel(null)}
@@ -91,6 +97,7 @@ export function Setlists({ projects, onChanged }: { projects: ProjectRecord[] | 
                 >
                   {del === s.id ? '정말 삭제' : '삭제'}
                 </button>
+                )}
               </div>
             </li>
           );

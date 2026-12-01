@@ -4,6 +4,8 @@ export interface VideoMeta {
   url?: string;
   /** 유튜브 링크로 연 영상의 ID — 영상 파일 없이 유튜브 플레이어로 재생 */
   youtubeId?: string;
+  /** 사이트에 올린 영상 파일 (사이트 기준 경로, 예: library/videos/a.mp4) */
+  file?: string;
   width: number;
   height: number;
   duration: number;
@@ -47,6 +49,8 @@ export interface ProjectRecord {
   remote?: { url: string; id: string; version: number };
   /** 팀에 올리기로 했지만 아직 못 올림 */
   shareToTeam?: boolean;
+  /** 사이트 목록(관리자가 올린 곡)에서 온 곡: 목록의 곡 번호와 마지막으로 맞춘 내용 */
+  site?: { id: string; rev: string };
 }
 
 export interface PlaybackState {
@@ -66,4 +70,6 @@ export interface Setlist {
   /** 곡 사이 쉬는 시간(초). 0이면 바로 다음 곡 */
   gap: number;
   updatedAt: number;
+  /** 사이트 목록에서 온 세트리스트 */
+  site?: boolean;
 }

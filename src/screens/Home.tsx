@@ -11,6 +11,8 @@ import { onProjectChanged } from '../projectBus';
 import { deleteTeam, listTeam, openTeamProject, saveTeamVideoLocally, teamConfig, type TeamMeta } from '../team';
 import { shareToTeam, useUpload } from '../uploads';
 import { captureThumb } from '../player/thumb';
+import { fetchLibrary, syncLibrary } from '../siteLibrary';
+import { SiteExport } from '../components/SiteExport';
 
 /** 영상 길이·크기와 목록용 작은 장면 */
 function readVideoMeta(file: File): Promise<{ duration: number; width: number; height: number; thumb?: string }> {
@@ -60,6 +62,8 @@ export function Home() {
   const [storage, setStorage] = useState<{ used: number; quota: number; persisted: boolean } | null>(null);
   const [cfgVersion, setCfgVersion] = useState(0);
   const [delTeam, setDelTeam] = useState<string | null>(null);
+  const [siteRev, setSiteRev] = useState(0);
+  const [siteErr, setSiteErr] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const tc = teamConfig();
 
@@ -78,6 +82,22 @@ export function Home() {
       })
       .catch((e) => setTeamErr(e instanceof Error ? e.message : String(e)));
   };
+
+  // 사이트 목록(관리자가 올린 곡)을 받아 이 기기에 맞춘다
+  useEffect(() => {
+    fetchLibrary()
+      .then(async (lib) => {
+        if (!lib) return;
+        const r = await syncLibrary(lib);
+        setSiteErr(null);
+        if (r.changed) {
+          await refresh();
+          setSiteRev((v) => v + 1);
+        }
+      })
+      .catch(() => setSiteErr('사이트 곡 목록을 받지 못했어요. 인터넷 연결을 확인해 주세요 (이 기기에 받아 둔 곡은 그대로 쓸 수 있어요).'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     void refresh();
@@ -151,6 +171,8 @@ export function Home() {
     }
   }
 
+  const siteSongs = (projects ?? []).filter((p) => p.site);
+  const mySongs = (projects ?? []).filter((p) => !p.site);
   const localTeamIds = new Set(projects?.flatMap((p) => (p.remote ? [p.remote.id] : [])) ?? []);
   const showIosTip = isIOS() && !isStandalone();
 
@@ -208,20 +230,35 @@ export function Home() {
         </section>
       )}
 
+      {(siteSongs.length > 0 || siteErr) && (
+        <section>
+          <div className="section-row">
+            <h2 className="section-title">모두의 곡</h2>
+            <span className="muted small">관리자가 올린 곡이에요</span>
+          </div>
+          {siteErr && <p className="warn small">{siteErr}</p>}
+          <ul className="project-list">
+            {siteSongs.map((p) => (
+              <ProjectItem key={p.id} p={p} canShare={false} onChanged={refresh} />
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <Setlists key={siteRev} projects={projects} onChanged={refresh} />
+
       <section>
         <div className="section-row">
-          <h2 className="section-title">이어서 연습</h2>
+          <h2 className="section-title">내 곡</h2>
         </div>
         {projects === null && <p className="muted">불러오는 중…</p>}
-        {projects?.length === 0 && <p className="muted">아직 없어요. 위에서 유튜브 링크나 영상을 열어보세요.</p>}
+        {projects !== null && mySongs.length === 0 && <p className="muted">아직 없어요. 위에서 유튜브 링크나 영상을 열어보세요.</p>}
         <ul className="project-list">
-          {projects?.map((p) => (
+          {mySongs.map((p) => (
             <ProjectItem key={p.id} p={p} canShare={!!tc} onChanged={refresh} />
           ))}
         </ul>
       </section>
-
-      <Setlists projects={projects} onChanged={refresh} />
 
       <details className="card details">
         <summary>공유 코드로 열기 (링크를 받았다면 링크를 누르기만 하면 돼요)</summary>
@@ -276,6 +313,8 @@ export function Home() {
       )}
 
       {!__SINGLE_FILE__ && <TeamServerCard onSaved={() => setCfgVersion((v) => v + 1)} />}
+
+      <SiteExport projects={projects ?? []} />
 
       {(tc || location.protocol === 'http:') && !__SINGLE_FILE__ && (
         <section className="card demo-card">
@@ -344,7 +383,8 @@ function ProjectItem({ p, canShare, onChanged }: { p: ProjectRecord; canShare: b
           {p.remote ? ' · 팀' : ''}
           {p.remote && !p.hasVideo ? ' (서버 영상)' : ''}
           {p.song.project.video.youtubeId ? ' · 유튜브' : ''}
-          {!p.hasVideo && !p.remote && !p.song.project.video.youtubeId ? ' · 영상 파일 연결 필요' : ''}
+          {p.site ? ' · 모두의 곡' : ''}
+          {!p.hasVideo && !p.remote && !p.song.project.video.youtubeId && !p.song.project.video.file ? ' · 영상 파일 연결 필요' : ''}
         </div>
         {up?.status === 'running' && <div className="small lime-text">팀에 올리는 중 {Math.round(up.ratio * 100)}%</div>}
         {up?.status === 'error' && <div className="small error">팀에 올리지 못했어요: {up.error}</div>}
@@ -365,9 +405,11 @@ function ProjectItem({ p, canShare, onChanged }: { p: ProjectRecord; canShare: b
             기기에 저장
           </button>
         )}
-        <button className={`btn small ${confirmDel ? 'danger' : 'ghost'}`} onClick={() => void remove()} onBlur={() => setConfirmDel(false)}>
-          {confirmDel ? (p.remote ? '이 기기에서만 삭제' : '정말 삭제') : '삭제'}
-        </button>
+        {!p.site && (
+          <button className={`btn small ${confirmDel ? 'danger' : 'ghost'}`} onClick={() => void remove()} onBlur={() => setConfirmDel(false)}>
+            {confirmDel ? (p.remote ? '이 기기에서만 삭제' : '정말 삭제') : '삭제'}
+          </button>
+        )}
       </div>
     </li>
   );

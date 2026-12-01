@@ -2375,3 +2375,24 @@ input[type='range'] {
     flex-basis: 100%;
   }
 }
+/* 모두의 곡 */
+.site-badge {
+  margin-left: 6px;
+  font-size: 11px;
+  vertical-align: middle;
+}
+.pick-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.site-plan {
+  margin-top: 10px;
+}
+.site-steps {
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}

@@ -44,6 +44,10 @@ export function useProject(id: string) {
             url = URL.createObjectURL(blob);
             setVideoUrl(url);
           }
+        } else if (rec.song.project.video.file && !cancelled) {
+          // 관리자가 사이트에 올린 영상 파일: 사이트에서 바로 재생
+          const { siteUrl } = await import('./siteLibrary');
+          setVideoUrl(siteUrl(rec.song.project.video.file));
         }
         if (!cancelled) setState({ status: 'ready', record: rec });
         if (rec.remote) void refreshFromTeam(rec, !rec.hasVideo);

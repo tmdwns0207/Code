@@ -277,6 +277,35 @@ function PlayerInner({
   const keyNav = useRef<((d: number) => void) | null>(null);
   const fsToggleRef = useRef(fs.toggle);
   fsToggleRef.current = fs.toggle;
+  const fsExitRef = useRef(fs.exit);
+  fsExitRef.current = fs.exit;
+
+  // ───── 전체화면: 영상만 크게, 조작 막대는 아래에 작게. 재생 중 3초 가만히 있으면 숨김 ─────
+  const immersive = fs.on;
+  const [barShown, setBarShown] = useState(true);
+  const barTimer = useRef<number | undefined>(undefined);
+  const barHover = useRef(false);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+  const poke = useMemo(
+    () => () => {
+      setBarShown(true);
+      window.clearTimeout(barTimer.current);
+      barTimer.current = window.setTimeout(() => {
+        if (playingRef.current && !barHover.current) setBarShown(false);
+      }, 3000);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (immersive) poke();
+    else setBarShown(true);
+  }, [immersive, playing, poke]);
+  useEffect(() => () => window.clearTimeout(barTimer.current), []);
+  const barShownRef = useRef(barShown);
+  barShownRef.current = barShown;
+  const immersiveRef = useRef(immersive);
+  immersiveRef.current = immersive;
   useEffect(() => {
     if (!engine) return;
     const on = (e: KeyboardEvent) => {
@@ -317,6 +346,7 @@ function PlayerInner({
       else if (e.key === 'n' || e.key === 'N') keyNav.current?.(1);
       else if (e.key === 'p' || e.key === 'P') keyNav.current?.(-1);
       else if (e.key === 'f' || e.key === 'F') void fsToggleRef.current();
+      else if (e.key === 'Escape') fsExitRef.current();
       else if (e.key === '[') engine.rateStep(-1);
       else if (e.key === ']') engine.rateStep(1);
     };
@@ -337,6 +367,11 @@ function PlayerInner({
       if (!engine) return;
       if ((e.target as HTMLElement).closest('button,select,label,a,input')) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      // 전체화면에서 조작 막대가 숨어 있으면 첫 누르기는 막대만 보여 준다
+      if (immersiveRef.current && !barShownRef.current && e.pointerType !== 'mouse') {
+        poke();
+        return;
+      }
       const rect = e.currentTarget.getBoundingClientRect();
       const fx = (e.clientX - rect.left) / rect.width;
       const now = performance.now();
@@ -704,7 +739,7 @@ function PlayerInner({
     : (curSec?.name ?? '');
 
   const stage = (
-    <section className={`p-stage${wide ? ' wide' : ''}`} {...stageGestures}>
+    <section className={`p-stage${wide ? ' wide' : ''}${immersive ? ' full' : ''}`} {...stageGestures}>
       {yt ? (
         <div className="yt-wrap">
           <YouTubeSlot clock={yt} mirror={s.mirror} />
@@ -812,6 +847,121 @@ function PlayerInner({
     </div>
   );
 
+  const fsBtn = (
+    <button className={`icon-btn${fs.on ? ' on' : ''}`} onClick={() => void fs.toggle()} aria-pressed={fs.on} aria-label={fs.on ? '전체화면 끄기' : '전체화면'} title={fs.on ? '전체화면 끄기 (F)' : '전체화면 (F)'}>
+      {fs.on ? <IconExitFullscreen /> : <IconFullscreen />}
+    </button>
+  );
+
+  const overlays = (
+    <>
+      {help && (
+        <div className="help-overlay" role="dialog" aria-label="단축키" onClick={() => setHelp(false)}>
+          <div className="card">
+            <h2>단축키 · 리모컨</h2>
+            <dl className="keys">
+              <dt>Space</dt>
+              <dd>재생·정지</dd>
+              <dt>← →</dt>
+              <dd>5초 이동 (Shift 또는 , . 는 10초)</dd>
+              <dt>↑ ↓</dt>
+              <dd>이전·다음 구간</dd>
+              <dt>1 ~ 9</dt>
+              <dd>그 구간으로 이동 (Shift + 숫자 = 그 구간 반복)</dd>
+              <dt>R</dt>
+              <dd>지금 구간 반복 켜기·끄기</dd>
+              <dt>L · S</dt>
+              <dd>구간 반복 패널 · 구간 고치기</dd>
+              <dt>[ ]</dt>
+              <dd>속도 낮추기·높이기</dd>
+              <dt>M · F</dt>
+              <dd>거울 · 전체화면 (Esc로 나가기)</dd>
+              <dt>N · P</dt>
+              <dd>세트리스트 다음·이전 곡</dd>
+              <dt>리모컨</dt>
+              <dd>이어폰·블루투스 리모컨: 재생/정지, 다음·이전 곡 버튼 = 다음·이전 구간. 발표용 클리커: Page Down/Up = 다음·이전 구간, 화면 가리기(B) = 재생/정지</dd>
+            </dl>
+            <p className="muted small">아무 곳이나 누르면 닫혀요</p>
+          </div>
+        </div>
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+      {codeEl}
+      {gapEl}
+      {setListEl}
+      {remoteEl}
+    </>
+  );
+
+  if (immersive) {
+    return (
+      <div
+        className={`player2 immersive${barShown ? ' bar-on' : ''}`}
+        onPointerMove={(e) => e.pointerType === 'mouse' && poke()}
+        onPointerDown={(e) => e.pointerType === 'mouse' && poke()}
+      >
+        {stage}
+        <div
+          className="fs-bar"
+          onPointerEnter={() => (barHover.current = true)}
+          onPointerLeave={() => (barHover.current = false)}
+          onPointerDown={poke}
+          aria-hidden={!barShown}
+        >
+          <Timeline sections={sections} current={current} duration={duration} time={time} loop={loopRange} onSeek={(t) => engine?.seek(t)} />
+          <div className="fs-row">
+            <button className="fs-btn play" onClick={() => send({ c: 'toggle' })} aria-label={playing ? '일시정지' : '재생'} disabled={!engine}>
+              {playing ? <IconPause size={22} /> : <IconPlay size={22} />}
+            </button>
+            <button className="fs-btn" onClick={() => engine?.nudge(-5)} aria-label="5초 뒤로">
+              -5
+            </button>
+            <button className="fs-btn" onClick={() => engine?.nudge(5)} aria-label="5초 앞으로">
+              +5
+            </button>
+            <span className="fs-time small">
+              {fmtTime(time)} / {fmtTime(duration)}
+              {statusText ? ` · ${statusText}` : ''}
+            </span>
+            <div className="fs-secs">
+              {sections.map((x, i) => (
+                <button key={`${x.start}-${i}`} className={`sec-chip${i === current ? ' on' : ''}${loopingSection(i) ? ' looping' : ''}`} {...chipHandlers(i)} title="누르면 이동, 길게 누르면 반복">
+                  {i < 9 && <span className="sec-no">{i + 1}</span>}
+                  {x.name}
+                </button>
+              ))}
+            </div>
+            <button className="fs-btn" onClick={() => engine?.rateStep(-1)} aria-label="느리게">
+              −
+            </button>
+            <span className="fs-rate small">{s.rate}x</span>
+            <button className="fs-btn" onClick={() => engine?.rateStep(1)} aria-label="빠르게">
+              +
+            </button>
+            <button className={`fs-btn${s.mirror ? ' on' : ''}`} onClick={() => engine?.toggleMirror()} aria-pressed={s.mirror} aria-label="거울" title="거울 (M)">
+              <IconMirror size={20} />
+            </button>
+            <button
+              className={`fs-btn${s.loopOn ? ' on' : ''}`}
+              onClick={() => send(s.loopOn ? { c: 'loopOff' } : { c: 'loopCurrent' })}
+              aria-pressed={s.loopOn}
+              aria-label={s.loopOn ? '반복 끄기' : '지금 구간 반복'}
+              title={s.loopOn ? '반복 끄기' : '지금 구간 반복 (R)'}
+            >
+              <IconRepeat size={20} />
+            </button>
+            {fsBtn}
+          </div>
+        </div>
+        {overlays}
+      </div>
+    );
+  }
+
   return (
     <div className={`player2${wide ? ' wide' : ''}`}>
       <header className="p-head">
@@ -848,9 +998,7 @@ function PlayerInner({
         <button className="icon-btn" onClick={openShareCode} aria-label="공유 코드 만들기" title="공유 코드">
           <IconShare />
         </button>
-        <button className={`icon-btn${fs.on ? ' on' : ''}`} onClick={() => void fs.toggle()} aria-pressed={fs.on} aria-label={fs.on ? '전체화면 끄기' : '전체화면'} title={fs.on ? '전체화면 끄기 (F)' : '전체화면 (F)'}>
-          {fs.on ? <IconExitFullscreen /> : <IconFullscreen />}
-        </button>
+        {fsBtn}
       </header>
       {uploadEl}
       {setBar}
@@ -874,45 +1022,7 @@ function PlayerInner({
           {controls}
         </>
       )}
-      {help && (
-        <div className="help-overlay" role="dialog" aria-label="단축키" onClick={() => setHelp(false)}>
-          <div className="card">
-            <h2>단축키 · 리모컨</h2>
-            <dl className="keys">
-              <dt>Space</dt>
-              <dd>재생·정지</dd>
-              <dt>← →</dt>
-              <dd>5초 이동 (Shift 또는 , . 는 10초)</dd>
-              <dt>↑ ↓</dt>
-              <dd>이전·다음 구간</dd>
-              <dt>1 ~ 9</dt>
-              <dd>그 구간으로 이동 (Shift + 숫자 = 그 구간 반복)</dd>
-              <dt>R</dt>
-              <dd>지금 구간 반복 켜기·끄기</dd>
-              <dt>L · S</dt>
-              <dd>구간 반복 패널 · 구간 고치기</dd>
-              <dt>[ ]</dt>
-              <dd>속도 낮추기·높이기</dd>
-              <dt>M · F</dt>
-              <dd>거울 · 전체화면</dd>
-              <dt>N · P</dt>
-              <dd>세트리스트 다음·이전 곡</dd>
-              <dt>리모컨</dt>
-              <dd>이어폰·블루투스 리모컨: 재생/정지, 다음·이전 곡 버튼 = 다음·이전 구간. 발표용 클리커: Page Down/Up = 다음·이전 구간, 화면 가리기(B) = 재생/정지</dd>
-            </dl>
-            <p className="muted small">아무 곳이나 누르면 닫혀요</p>
-          </div>
-        </div>
-      )}
-      {toast && (
-        <div className="toast" role="status">
-          {toast}
-        </div>
-      )}
-      {codeEl}
-      {gapEl}
-      {setListEl}
-      {remoteEl}
+      {overlays}
     </div>
   );
 }

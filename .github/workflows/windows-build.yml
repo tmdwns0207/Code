@@ -1,12 +1,28 @@
 name: Windows 앱·팀 서버 빌드
 
+# exe는 요청할 때만 만든다: 저장소 Actions 탭에서 "Run workflow"로 실행.
+# 코드를 올릴 때는 테스트만 돈다.
 on:
   push:
     branches: [main, master, 'ccr-*']
   workflow_dispatch:
 
 jobs:
+  app-tests:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
   windows:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

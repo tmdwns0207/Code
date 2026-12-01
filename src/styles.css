@@ -2233,3 +2233,135 @@ input[type='range'] {
   min-height: 48px;
   font-size: 16px;
 }
+/* ───── 전체화면: 영상만 크게, 조작 막대는 아래에 작게 ───── */
+.player2.immersive {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #000;
+  min-height: 0;
+}
+.p-stage.full {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+  max-height: none;
+  height: 100%;
+  border-radius: 0;
+}
+.player2.immersive:not(.bar-on) {
+  cursor: none;
+}
+.player2.immersive .stage-badges,
+.player2.immersive .now-sec {
+  transition: opacity 0.25s;
+}
+.player2.immersive:not(.bar-on) .stage-badges,
+.player2.immersive:not(.bar-on) .now-sec {
+  opacity: 0;
+}
+.player2.immersive .now-sec {
+  bottom: auto;
+  top: 12px;
+  left: auto;
+  right: 12px;
+}
+.fs-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0.55) 70%, transparent);
+  transition: opacity 0.25s, transform 0.25s;
+  display: grid;
+  gap: 8px;
+}
+.player2.immersive:not(.bar-on) .fs-bar {
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+}
+.fs-bar .timeline {
+  height: 22px;
+}
+.fs-bar .tl-sec span {
+  font-size: 10px;
+}
+.fs-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.fs-btn {
+  flex: none;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-weight: 800;
+  font-size: 15px;
+  display: inline-grid;
+  place-items: center;
+}
+.fs-btn.play {
+  background: #fff;
+  color: #111;
+  min-width: 48px;
+}
+.fs-btn.on {
+  background: var(--lime);
+  color: var(--lime-ink);
+}
+.fs-row .icon-btn {
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+.fs-time {
+  flex: none;
+  color: #ddd;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+.fs-rate {
+  flex: none;
+  min-width: 3.2em;
+  text-align: center;
+  font-weight: 800;
+}
+.fs-secs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fs-secs::-webkit-scrollbar {
+  display: none;
+}
+.fs-secs .sec-chip {
+  flex: none;
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+  background: rgba(255, 255, 255, 0.12);
+}
+@media (max-width: 700px) {
+  .fs-time {
+    display: none;
+  }
+  .fs-row {
+    flex-wrap: wrap;
+  }
+  .fs-secs {
+    order: 9;
+    flex-basis: 100%;
+  }
+}

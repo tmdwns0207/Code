@@ -46,7 +46,12 @@ export interface AnalyzeResult {
   delegate: string;
   /** 분석에 걸린 시간(초) */
   seconds: number;
+  /** 추적기에 넣은 검출 기록 (개발용 내보내기: 영상 없이 추적을 다시 돌려 볼 수 있게) */
+  frames: RecordedFrame[];
 }
+
+/** [시각, 화면 전환 여부, 검출들([x, y, w, h, 점수, ...겉모습 48칸])] */
+export type RecordedFrame = [number, 0 | 1, number[][]];
 
 function assetBase(): string {
   return new URL('./mediapipe/', document.baseURI).href;
@@ -455,6 +460,7 @@ export async function analyzeVideo(
     if (opts.signal.aborted) throw new DOMException('분석을 멈췄어요.', 'AbortError');
 
     const tracker = new Tracker({ expectedMembers: opts.expectedMembers });
+    const recorded: RecordedFrame[] = [];
     const cuts = new CutDetector();
     const tiny = document.createElement('canvas');
     tiny.width = 48;
@@ -482,6 +488,7 @@ export async function analyzeVideo(
         consumeId++;
         // 관객(화면 아래 잘린 앞줄 머리, 카메라 바로 앞 사람)은 추적에서 뺀다
         tracker.update(r.t, dropAudience(r.dets, W, H), { cut: r.cut });
+        recorded.push([r.t, r.cut ? 1 : 0, r.dets.map((d) => [d.x, d.y, d.w, d.h, d.score, ...(d.feat ? Array.from(d.feat) : [])].map((v) => Math.round(v * 1000) / 1000))]);
         lastPeople = r.dets.length;
         const now = performance.now();
         if (now - lastUi > 200) {
@@ -540,7 +547,7 @@ export async function analyzeVideo(
     await new Promise((r) => setTimeout(r, 0));
     const data = tracker.result(ANALYZE_STEP);
     opts.onProgress({ stage: 'done', ratio: 1, mode: detector.mode });
-    return { data, sampleRate: 1 / ANALYZE_STEP, width: W, height: H, delegate: detector.mode, seconds: (performance.now() - started) / 1000 };
+    return { data, sampleRate: 1 / ANALYZE_STEP, width: W, height: H, delegate: detector.mode, seconds: (performance.now() - started) / 1000, frames: recorded };
   } finally {
     producer?.stop();
     detector?.close();

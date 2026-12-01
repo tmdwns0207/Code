@@ -115,6 +115,19 @@ export function dismissJob(id: string) {
   if (j && j.status !== 'running') set(id, null);
 }
 
+/** 이 기기에서 방금 분석한 검출 기록 (개발용 내보내기). 앱을 다시 열면 사라진다 */
+export interface Recording {
+  frames: import('./detect/analyze').RecordedFrame[];
+  width: number;
+  height: number;
+  quality: Quality;
+  expectedMembers?: number;
+  delegate: string;
+  seconds: number;
+}
+const lastRecordings = new Map<string, Recording>();
+export const getRecording = (id: string) => lastRecordings.get(id);
+
 export async function startAnalysis(id: string, opts: StartOptions = {}): Promise<void> {
   if (jobs.get(id)?.status === 'running') return;
   const where = opts.where ?? defaultWhere();
@@ -180,6 +193,7 @@ export async function startAnalysis(id: string, opts: StartOptions = {}): Promis
       });
       res = r;
       seconds = r.seconds;
+      lastRecordings.set(id, { frames: r.frames, width: r.width, height: r.height, quality: opts.quality ?? 'accurate', expectedMembers: opts.expectedMembers, delegate: r.delegate, seconds: r.seconds });
     }
     await updateProject(id, (r) => applyDetectResult(r, res, opts.expectedMembers));
     if (rec.remote) {

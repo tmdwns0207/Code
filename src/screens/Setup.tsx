@@ -9,6 +9,7 @@ import { makeStageFilter } from '../core/stage';
 import { PartBar } from '../components/PartBar';
 import { makeThumbs, type ThumbRequest } from '../detect/thumbs';
 import { audienceTrackIds } from '../detect/audience';
+import { getRecording } from '../analysisManager';
 import { makeBeatGrid } from '../core/beats';
 import { fmtTime, josa, parseTime } from '../core/format';
 import { hasTrackData, memberCoverage, memberName, memberSide, nextFreeColor, nextManualId, PALETTE, shortTrackIds, suggestMergeTarget, visibleMembers } from '../core/members';
@@ -87,6 +88,39 @@ export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecor
     // eslint 없음: 추적 결과·숨김이 바뀔 때만
     [a.tracks, a.members, a.project.video.height],
   );
+  /** 개발용: 검출 기록 + 지금 이름·교환 보정을 파일로 (영상은 담지 않음) */
+  const recording = record.isDemo ? undefined : getRecording(record.id);
+  async function exportRecording() {
+    if (!recording) return;
+    const payload = {
+      v: 1,
+      kind: 'mirrorstep-detections',
+      title: a.project.title,
+      duration: a.project.video.duration,
+      ...recording,
+      members: a.members,
+      idFixes: a.idFixes,
+      merges: a.merges,
+      expectedMembersSet: a.expectedMembers,
+      tracks: a.tracks,
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(payload));
+    let blob: Blob = new Blob([bytes], { type: 'application/json' });
+    let ext = 'json';
+    if (typeof CompressionStream === 'function') {
+      blob = await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+      ext = 'json.gz';
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${a.project.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)}.mirrorstep-dets.${ext}`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    const size = blob.size >= 1024 * 1024 ? `${(blob.size / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(blob.size / 1024))}KB`;
+    setStageNote(`분석 데이터를 내보냈어요 (${size}, 영상은 들어 있지 않아요). 이 파일을 Claude 대화에 첨부해 주세요.`);
+  }
+
   function hideAudience() {
     setA((x) => {
       const have = new Set(x.members.map((m) => m.trackId));
@@ -229,6 +263,16 @@ export function SetupScreen({ record, update, videoUrl }: { record: ProjectRecor
       )}
 
       {!record.isDemo && record.hasVideo && <AutoDetect record={record} />}
+      {recording && (
+        <div className="card dev-export">
+          <p className="small muted">
+            <b>개발용 · 추적 개선 자료</b> — 방금 이 기기에서 분석한 검출 기록(박스 위치·점수·색 숫자만, 영상 없음)과 지금까지 고친 이름·교환을 파일로 저장해요. 이름을 다 고친 뒤 내보내면 더 정확하게 개선할 수 있어요. 앱을 닫으면 사라져요.
+          </p>
+          <button className="btn small" onClick={() => void exportRecording()}>
+            분석 데이터 내보내기
+          </button>
+        </div>
+      )}
       {audienceIds.length > 0 && (
         <div className="card audience-card">
           <p className="small">

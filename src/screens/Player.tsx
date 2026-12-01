@@ -897,14 +897,7 @@ function PlayerInner({
     </>
   );
 
-  if (immersive) {
-    return (
-      <div
-        className={`player2 immersive${barShown ? ' bar-on' : ''}`}
-        onPointerMove={(e) => e.pointerType === 'mouse' && poke()}
-        onPointerDown={(e) => e.pointerType === 'mouse' && poke()}
-      >
-        {stage}
+  const fsBar = (
         <div
           className="fs-bar"
           onPointerEnter={() => (barHover.current = true)}
@@ -957,13 +950,16 @@ function PlayerInner({
             {fsBtn}
           </div>
         </div>
-        {overlays}
-      </div>
-    );
-  }
+  );
 
   return (
-    <div className={`player2${wide ? ' wide' : ''}`}>
+    // 영상 칸(stage)은 화면 모양(세로·가로·전체화면)과 상관없이 항상 같은 자리에 둔다.
+    // 자리가 바뀌면 영상이 새로 만들어져 재생 중이던 영상과 연결이 끊기고 멈춘다.
+    <div
+      className={`player2${wide ? ' wide' : ''}${immersive ? ` immersive${barShown ? ' bar-on' : ''}` : ''}`}
+      onPointerMove={(e) => immersive && e.pointerType === 'mouse' && poke()}
+      onPointerDown={(e) => immersive && e.pointerType === 'mouse' && poke()}
+    >
       <header className="p-head">
         <button className="icon-btn" onClick={() => go(routes.home)} aria-label="처음 화면으로">
           <IconBack />
@@ -1002,26 +998,20 @@ function PlayerInner({
       </header>
       {uploadEl}
       {setBar}
-      {wide ? (
-        <div className="p-body">
-          <div className="p-main">{stage}</div>
-          <aside className="p-side">
-            {controls}
-            {setCtx && (
-              <div className="card side-set">
-                <div className="panel-title">{setCtx.setlist.title}</div>
-                {setList}
-                <div className="muted tiny">곡이 끝나면 {setCtx.setlist.gap ? `${setCtx.setlist.gap}초 쉬고 ` : '바로 '}다음 곡으로 넘어가요 · N/P 키로 다음·이전</div>
-              </div>
-            )}
-          </aside>
-        </div>
-      ) : (
-        <>
-          {stage}
+      <div className="p-body">
+        <div className="p-main">{stage}</div>
+        <aside className="p-side">
           {controls}
-        </>
-      )}
+          {wide && setCtx && (
+            <div className="card side-set">
+              <div className="panel-title">{setCtx.setlist.title}</div>
+              {setList}
+              <div className="muted tiny">곡이 끝나면 {setCtx.setlist.gap ? `${setCtx.setlist.gap}초 쉬고 ` : '바로 '}다음 곡으로 넘어가요 · N/P 키로 다음·이전</div>
+            </div>
+          )}
+        </aside>
+      </div>
+      {immersive && fsBar}
       {overlays}
     </div>
   );

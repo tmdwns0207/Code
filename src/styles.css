@@ -2003,7 +2003,17 @@ input[type='range'] {
 .p-controls {
   padding: 4px 16px 20px;
 }
-.p-body {
+.player2:not(.wide) .p-body,
+.player2:not(.wide) .p-main {
+  display: block;
+}
+.player2.immersive .p-head,
+.player2.immersive .p-side,
+.player2.immersive .set-bar,
+.player2.immersive .upload-bar {
+  display: none;
+}
+.player2.wide .p-body {
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(360px, 34%);
@@ -2011,18 +2021,18 @@ input[type='range'] {
   padding: 0 16px 16px;
   min-height: 0;
 }
-.p-main {
+.player2.wide .p-main {
   min-height: 0;
   display: flex;
 }
-.p-main .p-stage {
+.player2.wide .p-main .p-stage:not(.full) {
   height: calc(100dvh - 90px);
 }
-.p-side {
+.player2.wide .p-side {
   overflow-y: auto;
   max-height: calc(100dvh - 90px);
 }
-.p-side .p-controls {
+.player2.wide .p-side .p-controls {
   padding: 0;
 }
 .p-side .side-set {

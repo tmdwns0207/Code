@@ -164,17 +164,6 @@ export function Home() {
       </header>
 
       <section className="card open-card">
-        <button className="btn primary big block" onClick={() => fileRef.current?.click()} disabled={!!busy}>
-          {busy ?? '영상 열기'}
-        </button>
-        <input ref={fileRef} type="file" accept="video/*" hidden onChange={(e) => e.target.files?.[0] && void openVideo(e.target.files[0])} />
-        {tc && (
-          <label className="check-line">
-            <input id="share-team" type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
-            <span>팀에 공유 · 팀원도 같은 영상·구간으로 연습 (팀 서버에 영상이 올라가요)</span>
-          </label>
-        )}
-        <p className="muted small">유튜브에 없는 연습 영상은 파일로 열어요. 본인이 가진 영상만 올려주세요.</p>
         <form
           className="yt-link"
           onSubmit={(e) => {
@@ -186,16 +175,27 @@ export function Home() {
             className="input"
             type="url"
             inputMode="url"
-            placeholder="유튜브 링크 붙여넣기"
+            placeholder="유튜브 링크 붙여넣기 (공유 → 링크 복사)"
             aria-label="유튜브 링크"
             value={ytLink}
             onChange={(e) => setYtLink(e.target.value)}
           />
-          <button className="btn" type="submit" disabled={!ytLink.trim() || !!busy}>
+          <button className="btn primary" type="submit" disabled={!ytLink.trim() || !!busy}>
             열기
           </button>
         </form>
         <p className="muted small">영상을 내려받거나 편집할 필요 없이 거울·속도·구간 반복·세트리스트로 바로 연습해요.</p>
+        <button className="btn big block" onClick={() => fileRef.current?.click()} disabled={!!busy}>
+          {busy ?? '영상 파일 열기'}
+        </button>
+        <input ref={fileRef} type="file" accept="video/*" hidden onChange={(e) => e.target.files?.[0] && void openVideo(e.target.files[0])} />
+        {tc && (
+          <label className="check-line">
+            <input id="share-team" type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
+            <span>팀에 공유 · 팀원도 같은 영상·구간으로 연습 (팀 서버에 영상이 올라가요)</span>
+          </label>
+        )}
+        <p className="muted small">유튜브에 없는 연습 영상은 파일로 열어요. 본인이 가진 영상만 올려주세요.</p>
         {error && <p className="error">{error}</p>}
       </section>
 

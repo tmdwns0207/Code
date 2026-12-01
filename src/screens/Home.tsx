@@ -224,7 +224,7 @@ export function Home() {
       <Setlists projects={projects} onChanged={refresh} />
 
       <details className="card details">
-        <summary>공유 코드로 열기</summary>
+        <summary>공유 코드로 열기 (링크를 받았다면 링크를 누르기만 하면 돼요)</summary>
         <ShareImport onChanged={refresh} />
       </details>
 

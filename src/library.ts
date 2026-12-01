@@ -2,8 +2,8 @@
 import { uid } from './core/format';
 import { decodeShare, encodeShare, type SharedPayload, type SharedSong } from './core/shareCode';
 import { emptySong, normalizeSections } from './core/song';
-import { getProject, listProjects, putProject, putSetlist } from './core/storage';
-import type { ProjectRecord, Setlist, Song } from './core/types';
+import { getProject, listProjects, listSetlists, putProject, putSetlist } from './core/storage';
+import type { ProjectRecord, Setlist } from './core/types';
 import { parseYouTubeId, parseYouTubeStart, YT_DEFAULT_TITLE, youTubeThumb } from './core/youtube';
 
 export class LinkError extends Error {}
@@ -66,34 +66,41 @@ export async function makeShareCode(target: { project: ProjectRecord } | { setli
   return { code: await encodeShare(payload), fileSongs: payload.songs.filter((s) => !s.youtubeId).length };
 }
 
-/** 받은 곡을 이 기기 곡에 반영: 구간은 같은 시작이 없는 것만 더한다 */
-function mergeInto(song: Song, s: SharedSong): Song {
-  const have = song.sections;
-  const extra = s.sections.filter((x) => !have.some((h) => Math.abs(h.start - x.start) < 0.05));
-  return { ...song, sections: normalizeSections([...extra, ...have]) };
-}
-
 export interface ImportResult {
   setlistId?: string;
+  setTitle?: string;
   projectIds: string[];
+  titles: string[];
   /** 영상 파일을 각자 연결해야 하는 곡 수 */
   needFile: number;
   added: number;
   updated: number;
 }
 
-/** 공유 코드 열기 → 곡(과 세트리스트) 만들기 */
+/** 받은 곡과 같은 이 기기 곡: 유튜브면 영상 ID, 영상 파일이면 제목·길이로 찾는다 */
+function findSame(existing: ProjectRecord[], s: SharedSong): ProjectRecord | undefined {
+  if (s.youtubeId) return existing.find((p) => p.song.project.video.youtubeId === s.youtubeId);
+  return existing.find((p) => !p.song.project.video.youtubeId && p.song.project.title === s.title && (!s.duration || Math.abs(p.song.project.video.duration - s.duration) < 1.5));
+}
+
+/**
+ * 공유 코드·링크 열기 → 곡(과 세트리스트) 만들기.
+ * 이미 있는 곡은 보낸 사람의 구간으로 맞추고(보낸 구간이 있을 때), 같은 이름의 세트리스트는 새로 만들지 않고 바꾼다.
+ * 그래서 고친 뒤 같은 링크를 다시 보내면 받은 사람은 최신으로 맞춰진다.
+ */
 export async function importShareCode(text: string): Promise<ImportResult> {
   const payload = await decodeShare(text);
   const existing = await listProjects();
-  const res: ImportResult = { projectIds: [], needFile: 0, added: 0, updated: 0 };
+  const res: ImportResult = { projectIds: [], titles: [], needFile: 0, added: 0, updated: 0 };
   for (const s of payload.songs) {
-    const same = s.youtubeId ? existing.find((p) => p.song.project.video.youtubeId === s.youtubeId) : undefined;
+    res.titles.push(s.title);
+    const same = findSame(existing, s);
     if (same) {
-      // 직접 확대는 각자 것: 이미 정해 둔 게 없을 때만 받은 것을 쓴다
-      await putProject({ ...same, song: mergeInto(same.song, s) });
+      const song = s.sections.length ? { ...same.song, sections: normalizeSections(s.sections) } : same.song;
+      await putProject({ ...same, song });
       res.projectIds.push(same.id);
       res.updated++;
+      if (!s.youtubeId && !same.hasVideo && !same.remote) res.needFile++;
       continue;
     }
     const id = uid('p');
@@ -101,19 +108,23 @@ export async function importShareCode(text: string): Promise<ImportResult> {
     base.project.video = { ...base.project.video, youtubeId: s.youtubeId, url: s.youtubeId ? `https://www.youtube.com/watch?v=${s.youtubeId}` : undefined };
     await putProject({
       id,
-      song: mergeInto(base, s),
+      song: { ...base, sections: normalizeSections(s.sections) },
       hasVideo: false,
       updatedAt: Date.now(),
       thumb: s.youtubeId ? youTubeThumb(s.youtubeId) : undefined,
     });
+    existing.push((await getProject(id))!);
     if (!s.youtubeId) res.needFile++;
     res.projectIds.push(id);
     res.added++;
   }
   if (payload.setTitle !== undefined) {
-    const sl = newSetlist(payload.setTitle || '받은 세트리스트', res.projectIds, payload.gap ?? 5);
+    const title = payload.setTitle || '받은 세트리스트';
+    const old = (await listSetlists()).find((x) => x.title === title);
+    const sl = old ? { ...old, items: res.projectIds, gap: payload.gap ?? old.gap } : newSetlist(title, res.projectIds, payload.gap ?? 5);
     await putSetlist(sl);
     res.setlistId = sl.id;
+    res.setTitle = title;
   }
   return res;
 }

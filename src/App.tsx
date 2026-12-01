@@ -2,15 +2,19 @@ import { useEffect, useState } from 'react';
 import { Home } from './screens/Home';
 import { PlayerScreen } from './screens/Player';
 import { RemoteScreen } from './screens/Remote';
+import { ShareLanding } from './screens/ShareLanding';
 import { useProject } from './useProject';
 import type { Setlist } from './core/types';
 
-type Route = { name: 'home' } | { name: 'play'; id: string } | { name: 'set'; setId: string; index: number } | { name: 'remote'; code?: string };
+type Route = { name: 'home' } | { name: 'play'; id: string } | { name: 'set'; setId: string; index: number } | { name: 'remote'; code?: string } | { name: 'share'; code: string };
 
 // 주소 형식: #play-<곡ID>, #set-<세트ID>-<번호>, #remote(-<코드>), 비어 있으면 처음 화면
 // (웹 링크에서는 '#' 뒤에 영문·숫자·하이픈만 쓸 수 있어 이 형식을 쓴다)
 function parseHash(): Route {
   const h = window.location.hash.replace(/^#/, '');
+  // 공유 링크: #share=MS1.…
+  const sh = h.match(/^share=(MS[01]\.[A-Za-z0-9_-]+)$/);
+  if (sh) return { name: 'share', code: sh[1] };
   // 예전 주소(#setup-…)는 연습 화면으로
   const m = h.match(/^(?:setup|play)-([A-Za-z0-9-]+)$/);
   if (m) return { name: 'play', id: m[1] };
@@ -63,6 +67,7 @@ export function App() {
   }, []);
 
   if (route.name === 'home') return <Home />;
+  if (route.name === 'share') return <ShareLanding key={route.code} code={route.code} />;
   if (route.name === 'remote') return <RemoteScreen key={route.code ?? ''} code={route.code} />;
   if (route.name === 'set') return <SetRoute key={`${route.setId}-${route.index}`} setId={route.setId} index={route.index} />;
   return <ProjectRoute key={route.id} id={route.id} />;

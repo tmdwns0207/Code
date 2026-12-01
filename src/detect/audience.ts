@@ -82,3 +82,98 @@ export function audienceTrackIds(tracks: Record<string, [number, number, number,
   }
   return keys.filter((k) => (seen.get(k) ?? 0) >= 4 && (aud.get(k) ?? 0) / seen.get(k)! > 0.6).map(Number);
 }
+
+// ───────── 영상 전체로 보는 관객 판단 (추적 조각 단위) ─────────
+// 한 프레임만 보면 온몸이 보이며 서 있는 관객은 무대 위 사람과 구분이 안 된다.
+// 하지만 영상 전체로 보면 공연자는 계속 움직이고(위치·자세가 바뀜) 무대 바닥 높이에 서 있는 반면,
+// 관객은 거의 움직이지 않고, 무대 바닥보다 아래(카메라 쪽)나 위에 서 있거나 더 크게 보인다.
+
+type Sample = [number, number, number, number, number, number];
+export interface PieceLike {
+  samples: Sample[];
+}
+
+export interface PieceStats {
+  /** 움직임: 초당 (위치 변화 + 박스 모양 변화) / 키 */
+  act: number;
+  footY: number;
+  h: number;
+  cutBottom: number;
+}
+
+function median2(v: number[]): number {
+  const s = [...v].sort((a, b) => a - b);
+  return s.length ? s[s.length >> 1] : 0;
+}
+
+export function pieceStats(p: PieceLike, H: number): PieceStats {
+  const s = p.samples.filter((x) => x[5] > 0.05);
+  let act = 0;
+  let dur = 0;
+  for (let i = 1; i < s.length; i++) {
+    const a = s[i - 1];
+    const b = s[i];
+    const dt = b[0] - a[0];
+    if (dt <= 0 || dt > 0.6) continue;
+    const h = (a[4] + b[4]) / 2;
+    const move = Math.hypot(b[1] + b[3] / 2 - (a[1] + a[3] / 2), b[2] + b[4] - (a[2] + a[4])) / h;
+    const shape = Math.abs(b[3] - a[3]) / Math.max(1, (a[3] + b[3]) / 2) + Math.abs(b[4] - a[4]) / h;
+    act += move + shape;
+    dur += dt;
+  }
+  return {
+    act: dur > 0 ? act / dur : 0,
+    footY: median2(s.map((x) => x[2] + x[4])),
+    h: median2(s.map((x) => x[4])),
+    cutBottom: s.length ? s.filter((x) => x[2] + x[4] >= H * 0.97).length / s.length : 0,
+  };
+}
+
+/**
+ * 조각들을 무대 위(공연자)와 관객으로 나눈다. 짧은 조각(10샘플 미만)은 판단하지 않고 무대 쪽에 둔다.
+ * 기준: 움직임이 큰 조각 절반(공연자일 가능성이 큼)의 발 높이 범위·키·움직임.
+ */
+export function splitAudience<T extends PieceLike>(pieces: T[], H: number): { stage: T[]; audience: T[] } {
+  const long = pieces.filter((p) => p.samples.length >= 10);
+  if (long.length < 3 || !H) return { stage: pieces, audience: [] };
+  const st = new Map<T, PieceStats>(long.map((p) => [p, pieceStats(p, H)]));
+  // 움직임 큰 순으로 위쪽 절반을 기준(공연자)으로, 샘플 수로 무게
+  const byAct = [...long].sort((a, b) => st.get(b)!.act - st.get(a)!.act);
+  const ref = byAct.slice(0, Math.max(2, Math.ceil(byAct.length / 2)));
+  const refFeet = ref.flatMap((p) => p.samples.filter((x) => x[5] > 0.05).map((x) => x[2] + x[4])).sort((a, b) => a - b);
+  const q = (v: number[], k: number) => v[Math.min(v.length - 1, Math.floor(v.length * k))];
+  const bandLo = q(refFeet, 0.1);
+  const bandHi = q(refFeet, 0.9);
+  const refH = median2(ref.map((p) => st.get(p)!.h));
+  const refAct = median2(ref.map((p) => st.get(p)!.act));
+  const refCut = median2(ref.map((p) => st.get(p)!.cutBottom));
+  const isAudience = (p: T) => {
+    const s = st.get(p);
+    if (!s) return false;
+    // 화면 아래로 잘린 채 계속 보이는 사람 (공연자들은 잘리지 않을 때)
+    if (s.cutBottom > 0.5 && refCut < 0.3) return true;
+    const still = s.act < 0.35 * refAct;
+    // 무대 맨 앞에 가만히 선 공연자를 빼지 않게 앞쪽은 여유를 크게
+    const offBand = s.footY > bandHi + 0.3 * refH || s.footY < bandLo - 0.3 * refH;
+    const big = s.h > 1.25 * refH;
+    return still && (offBand || big);
+  };
+  const longAud = long.filter(isAudience);
+  // 짧은 조각: 무대 바닥 밖에 있고, 이미 관객으로 본 사람과 같은 자리면 관객 (끊긴 관객 조각)
+  const spots = longAud.map((p) => {
+    const s = p.samples.filter((x) => x[5] > 0.05);
+    return { cx: median2(s.map((x) => x[1] + x[3] / 2)), foot: st.get(p)!.footY, h: st.get(p)!.h };
+  });
+  const shortAud = pieces.filter((p) => {
+    if (p.samples.length >= 10 || !spots.length) return false;
+    const s = p.samples.filter((x) => x[5] > 0.05);
+    if (!s.length) return false;
+    const cx = median2(s.map((x) => x[1] + x[3] / 2));
+    const foot = median2(s.map((x) => x[2] + x[4]));
+    const off = foot > bandHi + 0.3 * refH || foot < bandLo - 0.3 * refH;
+    return off && spots.some((q) => Math.abs(q.cx - cx) < 0.5 * q.h && Math.abs(q.foot - foot) < 0.3 * q.h);
+  });
+  const a = new Set<T>([...longAud, ...shortAud]);
+  const audience = pieces.filter((p) => a.has(p));
+  return { stage: pieces.filter((p) => !a.has(p)), audience };
+}

@@ -14,13 +14,16 @@ function runLegacy(frames: ReturnType<typeof simulate>, n: number) {
 }
 
 function runNew(frames: ReturnType<typeof simulate>, n: number, opts: { torsoOnly?: boolean; classic?: boolean } = {}) {
-  const tr = new Tracker({ expectedMembers: n, ...(opts.classic ? { repair: false, fillGaps: 0 } : {}) });
+  const tr = new Tracker({ expectedMembers: n, ...(opts.classic ? { repair: false, fillGaps: 0 } : { frameH: 1080 }) });
   for (const f of frames) {
     // 이전 방식 비교용: 머리·하의 색을 지워 몸통 색만 쓰게, 관객 거르기 없이
     const dets = opts.torsoOnly ? f.dets.map((d) => ({ ...d, feat: torsoOnly(d.feat) })) : dropAudience(f.dets, 1920, 1080);
     tr.update(f.t, dets, { cut: f.cut });
   }
-  return tr.result(0.2);
+  const out = tr.result(0.2);
+  // 관객으로 뺀 ID는 앱에서 '멤버 아님'으로 숨겨지므로 평가에서도 뺀다
+  for (const k of tr.excluded) delete out[String(k)];
+  return out;
 }
 
 function torsoOnly(f: Float32Array): Float32Array {

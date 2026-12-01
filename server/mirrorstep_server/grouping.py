@@ -405,6 +405,21 @@ def visible_time(s: list[list[float]], step: float) -> float:
     return v
 
 
+def estimate_stage(pieces: list[Piece]) -> int:
+    """무대 위 사람 수 추정: 또렷한 조각이 동시에 몇 개 있었는지의 상위 10% 지점 (앱의 estimateStage 와 같음)"""
+    solid = [p for p in pieces if not p.contact and p.length >= 5]
+    if not solid:
+        return 0
+    t0 = min(p.start for p in solid)
+    t1 = max(p.end for p in solid)
+    counts = []
+    t = t0
+    while t <= t1:
+        counts.append(sum(1 for p in solid if p.start <= t <= p.end))
+        t += 0.5
+    return estimate_members(counts)
+
+
 def estimate_members(counts: list[int]) -> int:
     if not counts:
         return 1

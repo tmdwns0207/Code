@@ -13,6 +13,7 @@
 
 import type { TrackSample } from '../core/types';
 import { DEFAULT_WEIGHTS, featDistance, FEAT_LEN, partWeights } from './appearance';
+import { splitAudience } from './audience';
 import { hungarian } from './hungarian';
 
 export interface Detection {
@@ -40,6 +41,8 @@ export interface TrackerOptions {
   repair: boolean;
   /** 이 시간(초) 이하로 끊긴 구간은 앞뒤를 이어 박스를 메운다 (0 = 안 함) */
   fillGaps: number;
+  /** 영상 높이(픽셀) — 영상 전체로 관객을 가를 때 씀 (없으면 안 가름) */
+  frameH?: number;
 }
 
 const DEFAULTS: TrackerOptions = { keepAlive: 2, highScore: 0.45, lowScore: 0.1, minVisible: 1, repair: true, fillGaps: 1.5 };
@@ -341,8 +344,11 @@ export class Tracker {
    */
   result(step: number): Record<string, TrackSample[]> {
     const all0 = [...this.pieces, ...this.active.map((tr) => tr.cur)].filter((p) => p.samples.length > 0);
-    const pieces = all0.map(toPiece);
-    const n = this.opts.expectedMembers && this.opts.expectedMembers > 0 ? this.opts.expectedMembers : estimateMembers(this.counts);
+    // 영상 전체로 보아 관객인 조각(거의 안 움직이고 무대 바닥 밖·더 크게 보임)은 멤버 묶기에서 뺀다
+    const split = splitAudience(all0.map(toPiece), this.opts.frameH ?? 0);
+    const pieces = split.stage;
+    const n = this.opts.expectedMembers && this.opts.expectedMembers > 0 ? this.opts.expectedMembers : estimateStage(pieces) || estimateMembers(this.counts);
+    this.estimated = n;
     const groups = groupByMembers(pieces, n, { repair: this.opts.repair });
     const all = groups
       .map((g) => ({ samples: fillGaps(mergeSamples(g), this.opts.fillGaps, step), visible: 0 }))
@@ -351,8 +357,21 @@ export class Tracker {
       .sort((a, b) => b.visible - a.visible || a.samples[0][0] - b.samples[0][0]);
     const out: Record<string, TrackSample[]> = {};
     all.forEach((x, i) => (out[String(i + 1)] = x.samples));
+    // 관객으로 뺀 조각도 결과에는 남겨 두되(잘못 뺐을 때 되돌릴 수 있게) 뒤 번호로, excluded 에 적는다
+    this.excluded = [];
+    let k = all.length;
+    for (const p of split.audience) {
+      if (visibleTime(p.samples, step) < this.opts.minVisible) continue;
+      out[String(++k)] = p.samples;
+      this.excluded.push(k);
+    }
     return out;
   }
+
+  /** 마지막 result()에서 관객으로 보고 뺀 ID */
+  excluded: number[] = [];
+  /** 마지막 result()에서 쓴 멤버 수 (알려주지 않았으면 추정값) */
+  estimated = 0;
 }
 
 function sample(t: number, d: Detection): TrackSample {
@@ -420,6 +439,17 @@ function toPiece(b: PieceBuilder): Piece {
 
 function close(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): boolean {
   return Math.abs(a.x + a.w / 2 - (b.x + b.w / 2)) < 0.75 * Math.max(a.w, b.w) && Math.abs(a.y + a.h - (b.y + b.h)) < 0.45 * Math.max(a.h, b.h);
+}
+
+/** 무대 위 사람 수 추정: 또렷한 조각이 동시에 몇 개 있었는지의 상위 10% 지점 (관객 조각을 뺀 뒤) */
+function estimateStage(pieces: Piece[]): number {
+  const solid = pieces.filter((p) => !p.contact && p.len >= 5);
+  if (!solid.length) return 0;
+  const t0 = Math.min(...solid.map((p) => p.start));
+  const t1 = Math.max(...solid.map((p) => p.end));
+  const counts: number[] = [];
+  for (let t = t0; t <= t1; t += 0.5) counts.push(solid.filter((p) => p.start <= t && p.end >= t).length);
+  return estimateMembers(counts);
 }
 
 /** 화면에 동시에 보인 사람 수 추정 (확실한 검출 수의 상위 10% 지점) */

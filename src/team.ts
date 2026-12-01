@@ -39,6 +39,8 @@ export interface TeamResult {
   tracks: Record<string, TrackSample[]>;
   beats: Beats | null;
   parts: Part[];
+  members?: number;
+  excluded?: number[];
 }
 
 export interface TeamProject {
@@ -88,7 +90,7 @@ export async function saveTeam(c: ServerConfig, pid: string, analysis: Analysis,
 export function withServerResult(rec: ProjectRecord, result: TeamResult | null): ProjectRecord {
   // 팀의 누군가 이미 반영했으면(공유 데이터에 표시됨) 다시 반영하지 않는다 — 다시 하면 붙인 이름이 지워짐
   if (!result || rec.analysis.serverResultId === result.resultId || rec.appliedResultId === result.resultId) return { ...rec, appliedResultId: result?.resultId ?? rec.appliedResultId };
-  const res: DetectResult = { data: result.tracks, sampleRate: result.sampleRate, width: result.width, height: result.height, beats: result.beats, parts: result.parts };
+  const res: DetectResult = { data: result.tracks, sampleRate: result.sampleRate, width: result.width, height: result.height, beats: result.beats, parts: result.parts, excluded: result.excluded, estimatedMembers: result.members };
   const next = applyDetectResult(rec, res, rec.analysis.expectedMembers);
   return {
     ...next,

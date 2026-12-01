@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { it } from 'vitest';
 import { groupByMembers, Tracker, type Piece } from '../tracker';
 import { SCENARIOS, simulate } from './sim';
+import { splitAudience } from '../audience';
 
 it.skipIf(!process.env.GEN_FIXTURES)('서버 비교용 조각 데이터', () => {
   const out: unknown[] = [];
@@ -30,7 +31,10 @@ it.skipIf(!process.env.GEN_FIXTURES)('서버 비교용 조각 데이터', () => 
     });
     const groups = groupByMembers(asPieces, sc.members.length);
     const groupOf = asPieces.map((p) => groups.findIndex((g) => g.includes(p)));
-    out.push({ name: sc.name, n: sc.members.length, pieces, groupOf });
+    // 영상 전체 관객 판단도 서버와 같은지 비교용
+    const split = splitAudience(pieces as unknown as { samples: [number, number, number, number, number, number][] }[], 1080);
+    const audienceOf = pieces.map((p) => split.audience.includes(p as never));
+    out.push({ name: sc.name, n: sc.members.length, pieces, groupOf, audienceOf });
   }
   writeFileSync('server/tests/fixtures/pieces.json', JSON.stringify(out));
 }, 120_000);

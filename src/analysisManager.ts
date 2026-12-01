@@ -168,7 +168,7 @@ export async function startAnalysis(id: string, opts: StartOptions = {}): Promis
         signal: ctrl.signal,
         onProgress: (p) => set(id, { ...base, ratio: p.ratio, label: `${STAGE[p.stage] ?? p.stage}${p.etaSec ? ` · 약 ${fmtTime(p.etaSec)} 남음` : ''}` }),
       });
-      res = { data: r.tracks, sampleRate: r.sampleRate, width: r.width, height: r.height, beats: r.beats, parts: r.parts };
+      res = { data: r.tracks, sampleRate: r.sampleRate, width: r.width, height: r.height, beats: r.beats, parts: r.parts, excluded: r.excluded, estimatedMembers: r.members };
       seconds = (Date.now() - base.startedAt) / 1000;
     } else {
       // 분석 코드(검출 모델 포함)는 필요할 때만 불러온다

@@ -48,6 +48,10 @@ export interface AnalyzeResult {
   seconds: number;
   /** 추적기에 넣은 검출 기록 (개발용 내보내기: 영상 없이 추적을 다시 돌려 볼 수 있게) */
   frames: RecordedFrame[];
+  /** 영상 전체로 보아 관객으로 뺀 ID (결과에는 있지만 '멤버 아님'으로 숨김) */
+  excluded: number[];
+  /** 무대 위 인원 (알려주지 않았으면 추정값) */
+  estimatedMembers: number;
 }
 
 /** [시각, 화면 전환 여부, 검출들([x, y, w, h, 점수, ...겉모습 48칸])] */
@@ -459,7 +463,7 @@ export async function analyzeVideo(
     detector ??= await makeMainThreadDetector(opts.quality, sample, scale, { quality: opts.quality, detModel, poseModel, numPoses, stage: opts.stage });
     if (opts.signal.aborted) throw new DOMException('분석을 멈췄어요.', 'AbortError');
 
-    const tracker = new Tracker({ expectedMembers: opts.expectedMembers });
+    const tracker = new Tracker({ expectedMembers: opts.expectedMembers, frameH: H });
     const recorded: RecordedFrame[] = [];
     const cuts = new CutDetector();
     const tiny = document.createElement('canvas');
@@ -547,7 +551,7 @@ export async function analyzeVideo(
     await new Promise((r) => setTimeout(r, 0));
     const data = tracker.result(ANALYZE_STEP);
     opts.onProgress({ stage: 'done', ratio: 1, mode: detector.mode });
-    return { data, sampleRate: 1 / ANALYZE_STEP, width: W, height: H, delegate: detector.mode, seconds: (performance.now() - started) / 1000, frames: recorded };
+    return { data, sampleRate: 1 / ANALYZE_STEP, width: W, height: H, delegate: detector.mode, seconds: (performance.now() - started) / 1000, frames: recorded, excluded: tracker.excluded, estimatedMembers: tracker.estimated };
   } finally {
     producer?.stop();
     detector?.close();

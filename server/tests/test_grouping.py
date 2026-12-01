@@ -29,3 +29,16 @@ def test_same_grouping_as_app():
         agreement = same / total
         print(sc["name"], f"일치 {agreement:.4f}")
         assert agreement > 0.995, sc["name"]
+
+
+def test_same_audience_split_as_app():
+    from mirrorstep_server.audience import split_audience
+
+    data = json.loads(FIX.read_text(encoding="utf-8"))
+    for sc in data:
+        pieces = [Piece(samples=[list(s) for s in p["samples"]], feat=None, seg=p["seg"], contact=p["contact"]) for p in sc["pieces"]]
+        _, aud = split_audience(pieces, 1080)
+        ids = {id(p) for p in aud}
+        mine = [id(p) in ids for p in pieces]
+        assert mine == sc["audienceOf"], sc["name"]
+        print(sc["name"], "관객 조각", sum(mine))

@@ -26,6 +26,10 @@ export interface ServerResult {
   tracks: Record<string, TrackSample[]>;
   beats: Beats | null;
   parts: Part[];
+  /** 무대 위 인원 (알려주지 않았으면 서버 추정) */
+  members?: number;
+  /** 관객으로 보고 뺀 ID */
+  excluded?: number[];
 }
 
 export interface ServerProgress {

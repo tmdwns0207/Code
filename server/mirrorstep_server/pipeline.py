@@ -23,8 +23,8 @@ import cv2
 import numpy as np
 
 from .appearance import FEAT_LEN, box_feature, rect_feature
-from .audience import audience_mask
-from .grouping import Piece, estimate_members, group_by_members, to_tracks
+from .audience import audience_mask, split_audience
+from .grouping import Piece, estimate_members, estimate_stage, group_by_members, to_tracks, visible_time
 
 log = logging.getLogger("mirrorstep")
 
@@ -285,10 +285,22 @@ def track_people(video_path: Path, opts: Options, progress: ProgressFn, cancelle
         finish(key)
 
     progress("linking", 1.0)
-    n = opts.expected_members if opts.expected_members and opts.expected_members > 0 else estimate_members(counts)
-    groups = group_by_members(finished, n)
+    # 영상 전체로 보아 관객인 조각(거의 안 움직이고 무대 바닥 밖·더 크게 보임)은 멤버 묶기에서 뺀다
+    stage_pieces, audience = split_audience(finished, H)
+    n = opts.expected_members if opts.expected_members and opts.expected_members > 0 else (estimate_stage(stage_pieces) or estimate_members(counts))
+    groups = group_by_members(stage_pieces, n)
     tracks = to_tracks(groups, STEP)
-    return {"width": W, "height": H, "fps": fps, "duration": duration, "sampleRate": round(1 / STEP), "tracks": tracks, "members": n}
+    # 관객으로 뺀 조각도 뒤 번호로 남겨 두고(되돌릴 수 있게) excluded 에 적는다
+    excluded = []
+    k = len(tracks)
+    for p in audience:
+        rows = [[round(float(c), 2) if j in (0, 5) else round(float(c), 1) for j, c in enumerate(r)] for r in sorted(p.samples, key=lambda r: r[0])]
+        if visible_time(rows, STEP) < 1.0:
+            continue
+        k += 1
+        tracks[str(k)] = rows
+        excluded.append(k)
+    return {"width": W, "height": H, "fps": fps, "duration": duration, "sampleRate": round(1 / STEP), "tracks": tracks, "members": n, "excluded": excluded}
 
 
 # ───────── 비트 ─────────

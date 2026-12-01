@@ -48,6 +48,8 @@ export interface Scenario {
   audience?: number;
   /** 무대 앞(카메라 가까이)에 서 있는 스태프·관객 수 */
   nearCrowd?: number;
+  /** 무대 옆·앞에 서서 보는 관객 수 (온몸이 보이고 화면 아래로 잘리지 않음, 거의 움직이지 않음) */
+  sideCrowd?: number;
   /** 어두운 정도 0~1: 검출 점수가 낮아지고 색이 어둡게 뭉개진다 */
   dim?: number;
 }
@@ -74,6 +76,7 @@ export const SCENARIOS: Scenario[] = [
     seed: 3,
   },
   { name: '관객 있음', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.4, missRate: 0.05, jitter: 0.02, falsePositives: 0.01, fastSteps: true, cuts: [], seed: 5, audience: 4, nearCrowd: 1 },
+  { name: '서서 보는 관객', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.4, missRate: 0.05, jitter: 0.02, falsePositives: 0.01, fastSteps: true, cuts: [], seed: 7, sideCrowd: 3 },
   { name: '어두운 조명', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.4, missRate: 0.12, jitter: 0.035, falsePositives: 0.015, fastSteps: true, cuts: [], seed: 6, dim: 0.8 },
   { name: '나쁜 조건', members: [1, 2, 3, 4, 5], from: 0, to: 192, step: 0.2, similarOutfits: 0.7, missRate: 0.12, jitter: 0.04, falsePositives: 0.03, fastSteps: true, cuts: [{ from: 60, to: 70, zoom: 1.7, cx: 900, cy: 640 }], seed: 4 },
 ];
@@ -220,6 +223,15 @@ export function simulate(sc: Scenario): SimFrame[] {
         if (r() < 0.15) continue;
         const f = normalize(Float32Array.from({ length: FEAT_LEN }, (_, k) => ((k + a * 3) % 7 === 0 ? 0.5 : 0.02) + r() * 0.03));
         dets.push({ x: cx - hw / 2, y: top, w: hw, h: H - top, score: 0.5 + r() * 0.4, feat: f, gt: -1 - a });
+      }
+      // 서서 보는 관객: 무대 바닥보다 아래(카메라 쪽)에 서 있고 조금 크게 보이며 거의 움직이지 않는다
+      for (let a = 0; a < (sc.sideCrowd ?? 0); a++) {
+        const h = 470 + a * 25;
+        const x = [90, 1650, 1380][a % 3] + Math.sin(t * 0.4 + a) * 12;
+        const y = 1030 - h + Math.sin(t * 0.9 + a) * 4;
+        if (r() < 0.1) continue;
+        const f = normalize(Float32Array.from({ length: FEAT_LEN }, (_, k) => ((k + 2 * a + 1) % 6 === 0 ? 0.5 : 0.02) + r() * 0.03));
+        dets.push({ x, y, w: h * 0.36, h, score: 0.6 + r() * 0.3, feat: f, gt: -20 - a });
       }
       for (let a = 0; a < (sc.nearCrowd ?? 0); a++) {
         const h = 820;

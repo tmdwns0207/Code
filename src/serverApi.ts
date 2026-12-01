@@ -32,7 +32,7 @@ export function loadServerConfig(): ServerConfig {
     /* 저장소를 못 쓰는 환경 */
   }
   // 앱을 팀 서버가 직접 내보낸 경우(http://PC주소:8000) 같은 주소를 기본으로
-  const sameOrigin = location.protocol === 'http:' || location.protocol === 'https:' ? location.origin : '';
+  const sameOrigin = location.protocol === 'http:' ? location.origin : '';
   return { url: sameOrigin, password: '' };
 }
 

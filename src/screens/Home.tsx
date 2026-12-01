@@ -277,7 +277,7 @@ export function Home() {
 
       {!__SINGLE_FILE__ && <TeamServerCard onSaved={() => setCfgVersion((v) => v + 1)} />}
 
-      {(tc || location.protocol.startsWith('http')) && !__SINGLE_FILE__ && (
+      {(tc || location.protocol === 'http:') && !__SINGLE_FILE__ && (
         <section className="card demo-card">
           <div className="grow">
             <h2>폰 리모컨</h2>
@@ -403,6 +403,9 @@ function TeamServerCard({ onSaved }: { onSaved: () => void }) {
         팀 서버 {c.verified ? <span className="lime-text">· 연결됨</span> : <span className="muted">· 없음</span>}
       </summary>
       <p className="muted small">팀원 PC 한 대에서 팀 서버를 켜 두면 영상·구간을 팀이 함께 쓰고, 폰을 리모컨으로 쓸 수 있어요. 설치 방법은 MirrorStep-Server 폴더의 안내를 보세요.</p>
+      {location.protocol === 'https:' && (
+        <p className="warn small">이 웹 주소(https)에서는 보안 정책 때문에 팀 서버(http)에 연결할 수 없어요. 팀 곡·폰 리모컨은 Windows 앱이나 팀 서버 주소(http://…:8000)로 열어서 쓰세요.</p>
+      )}
       <div className="row gap wrap">
         <label className="field grow">
           <span>서버 주소</span>

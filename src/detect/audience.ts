@@ -142,7 +142,6 @@ export function splitAudience<T extends PieceLike>(pieces: T[], H: number): { st
   const ref = byAct.slice(0, Math.max(2, Math.ceil(byAct.length / 2)));
   const refFeet = ref.flatMap((p) => p.samples.filter((x) => x[5] > 0.05).map((x) => x[2] + x[4])).sort((a, b) => a - b);
   const q = (v: number[], k: number) => v[Math.min(v.length - 1, Math.floor(v.length * k))];
-  const bandLo = q(refFeet, 0.1);
   const bandHi = q(refFeet, 0.9);
   const refH = median2(ref.map((p) => st.get(p)!.h));
   const refAct = median2(ref.map((p) => st.get(p)!.act));
@@ -152,9 +151,12 @@ export function splitAudience<T extends PieceLike>(pieces: T[], H: number): { st
     if (!s) return false;
     // 화면 아래로 잘린 채 계속 보이는 사람 (공연자들은 잘리지 않을 때)
     if (s.cutBottom > 0.5 && refCut < 0.3) return true;
+    // 공연자들이 뚜렷이 움직이는 영상에서만 "가만히 있음"으로 판단 (다 같이 멈춘 장면 등에서 공연자를 빼지 않게)
+    if (refAct < 0.15) return false;
     const still = s.act < 0.35 * refAct;
-    // 무대 맨 앞에 가만히 선 공연자를 빼지 않게 앞쪽은 여유를 크게
-    const offBand = s.footY > bandHi + 0.3 * refH || s.footY < bandLo - 0.3 * refH;
+    // 관객은 카메라 쪽(무대 바닥보다 아래)에 있다. 무대 뒤쪽(위)에 가만히 선 공연자는 빼지 않는다.
+    // 무대 맨 앞에 가만히 선 공연자도 빼지 않게 앞쪽은 여유를 크게
+    const offBand = s.footY > bandHi + 0.3 * refH;
     const big = s.h > 1.25 * refH;
     return still && (offBand || big);
   };
@@ -170,7 +172,7 @@ export function splitAudience<T extends PieceLike>(pieces: T[], H: number): { st
     if (!s.length) return false;
     const cx = median2(s.map((x) => x[1] + x[3] / 2));
     const foot = median2(s.map((x) => x[2] + x[4]));
-    const off = foot > bandHi + 0.3 * refH || foot < bandLo - 0.3 * refH;
+    const off = foot > bandHi + 0.3 * refH;
     return off && spots.some((q) => Math.abs(q.cx - cx) < 0.5 * q.h && Math.abs(q.foot - foot) < 0.3 * q.h);
   });
   const a = new Set<T>([...longAud, ...shortAud]);

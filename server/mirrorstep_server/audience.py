@@ -80,7 +80,7 @@ def split_audience(pieces, height: float):
     def q(k):
         return feet[min(len(feet) - 1, int(len(feet) * k))]
 
-    band_lo, band_hi = q(0.1), q(0.9)
+    band_hi = q(0.9)
     ref_h = _med([st[id(p)]["h"] for p in ref])
     ref_act = _med([st[id(p)]["act"] for p in ref])
     ref_cut = _med([st[id(p)]["cut"] for p in ref])
@@ -91,8 +91,10 @@ def split_audience(pieces, height: float):
             return False
         if s["cut"] > 0.5 and ref_cut < 0.3:
             return True
+        if ref_act < 0.15:
+            return False
         still = s["act"] < 0.35 * ref_act
-        off = s["foot"] > band_hi + 0.3 * ref_h or s["foot"] < band_lo - 0.3 * ref_h
+        off = s["foot"] > band_hi + 0.3 * ref_h
         big = s["h"] > 1.25 * ref_h
         return still and (off or big)
 
@@ -111,7 +113,7 @@ def split_audience(pieces, height: float):
             return False
         cx = _med([x[1] + x[3] / 2 for x in s])
         foot = _med([x[2] + x[4] for x in s])
-        off = foot > band_hi + 0.3 * ref_h or foot < band_lo - 0.3 * ref_h
+        off = foot > band_hi + 0.3 * ref_h
         return off and any(abs(qx - cx) < 0.5 * qh and abs(qf - foot) < 0.3 * qh for qx, qf, qh in spots)
 
     ids = {id(p) for p in long_aud} | {id(p) for p in pieces if short_aud(p)}

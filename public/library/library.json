@@ -1,5 +1,57 @@
 {
   "version": 1,
-  "songs": [],
+  "updatedAt": "2026-12-02T16:01:52.786Z",
+  "songs": [
+    {
+      "id": "4k-midnight-syndrome-20260823",
+      "title": "[4K] 미드나잇 신드롬【Midnight Syndrome】 20260823 아스트라홀",
+      "file": "library/videos/4k-midnight-syndrome-20260823.mp4",
+      "duration": 1260.59,
+      "width": 1920,
+      "height": 1080,
+      "sections": [
+        {
+          "name": "콧쿠리상",
+          "start": 245.2
+        }
+      ]
+    },
+    {
+      "id": "4k-250615-survive-poupe-e-land",
+      "title": "[4K]250615 'SURVIVE - 我儘ラキア' 우고프페(動け！！Poupée Land 움직여라 ! ! 프페랜드) - 전체 직캠 By.JJaGa !Idol Fever vol.29",
+      "file": "library/videos/4k-250615-survive-poupe-e-land.mp4",
+      "duration": 329.75,
+      "width": 1920,
+      "height": 1080,
+      "sections": []
+    },
+    {
+      "id": "dance-practice-anarchy",
+      "title": "【DANCE PRACTICE】ANARCHY",
+      "youtubeId": "RHI5ajZZwu8",
+      "duration": 213,
+      "width": 1280,
+      "height": 720,
+      "sections": []
+    },
+    {
+      "id": "mad-game",
+      "title": "쿠로에이 MAD GAME",
+      "youtubeId": "3O5IBOkerIs",
+      "duration": 537,
+      "width": 1280,
+      "height": 720,
+      "sections": [
+        {
+          "name": "madgame",
+          "start": 2.8
+        },
+        {
+          "name": "spica",
+          "start": 268.7
+        }
+      ]
+    }
+  ],
   "setlists": []
 }
